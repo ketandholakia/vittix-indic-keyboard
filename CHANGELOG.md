@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `.gitignore` (item 5d): added `TOOLS.md` anywhere (was root-anchored) and an explicit `vittix_logger_test_*.log` entry documenting the item-5c hazard. The work order's other entries (`*.dcu`, `__history/`, `__recovery/`, `*.identcache`, `*.local`, `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `HEARTBEAT.md`, `USER.md`, `.openclaw/`, `.zcode/`, `.commandcode/`, `.agents/`) were already ignored — verified, not duplicated.
+
 - Logger tests (item 5c) now write into a per-run temp directory under `TPath.GetTempPath` (created in Setup, removed recursively in TearDown) instead of dropping `vittix_logger_test_*.log` files into the working directory whenever the host reported an unusual temp path; a new regression test pins the placement.
 
 - Two loaded layouts sharing a `layout_id` now surface in the load-errors balloon (item 5b): the discarded file is added to `LoadErrors` as `<file>: duplicate layout_id "<id>"; <winner> is used instead`, next to the existing log line, so the startup/reload balloon tells the user which file won and which never loaded instead of silently dropping it.

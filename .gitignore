@@ -97,6 +97,7 @@ SOUL.md
 USER.md
 IDENTITY.md
 HEARTBEAT.md
+TOOLS.md
 MEMORY.md
 
 # Scratch space used for local checks and one-off build scripts
@@ -105,6 +106,9 @@ tmp/
 # Build/test artifacts that must never be committed (audit item 8)
 *.rar
 *.log
+# Explicit even though *.log covers it: the logger-test fixture leaked these
+# into the working directory before item 5c; the name documents the hazard.
+vittix_logger_test_*.log
 Tests/*.res
 
 # Manual repo exports (regenerable from git archive)
@@ -113,7 +117,6 @@ Tests/*.res
 # Assistant working files and one-off exports (item: housekeeping)
 /reviews.txt
 /diff-stat.txt
-/TOOLS.md
 /.openclaw-attachments/
 # Compiler-generated resource files anywhere
 *.res
