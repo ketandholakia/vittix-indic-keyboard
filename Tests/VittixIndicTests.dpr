@@ -26,6 +26,8 @@ uses
   LayoutReload in '..\Keyboard\Layout\LayoutReload.pas',
   Tests.SettingsPath in 'Tests.SettingsPath.pas',
   AppSettings in '..\Keyboard\Config\AppSettings.pas',
+  WinStartup in '..\Keyboard\Utils\WinStartup.pas',
+  Tests.Keyboard.WinStartup in 'Tests.Keyboard.WinStartup.pas',
   Tests.Shared.LayoutValidation in 'Tests.Shared.LayoutValidation.pas',
   Tests.Shared.LayoutsPathResolver in 'Tests.Shared.LayoutsPathResolver.pas',
   Tests.Shared.LayoutJson in 'Tests.Shared.LayoutJson.pas',

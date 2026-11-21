@@ -35,13 +35,35 @@ Setup: engine enabled, a layout with a prebase matra active (e.g. Kruti Dev
 
 Guards: the per-foreground-window re-arm and the one-time balloon.
 
-1. Run an elevated app (e.g. Task Manager) and the tray app unelevated; type
-   into the elevated app. Expected: keys pass through unchanged, one balloon
-   "Typing is blocked in this app…", tray icon greyed with the hint suffix.
-2. Switch to Notepad and type. Expected: translation works again; the icon
-   returns to the enabled frame (no toggle/layout change needed).
+1. Run Notepad as administrator with notepad.exe on the allowed list and the
+   tray app unelevated; type into the elevated Notepad. Expected: native
+   Latin letters plus the elevated-app balloon ("This app runs as
+   administrator. Run Vittix as administrator to type here."), the tray hint
+   carrying the elevated suffix — and NO latch trip (an unelevated LL hook
+   is never called for the elevated window, so nothing fails).
+2. Switch to normal Notepad and type. Expected: translation works again; the
+   hint suffix disappears.
 3. Switch back and forth repeatedly. Expected: no balloon spam — one balloon
-   per latch trip, not per keystroke.
+   per window episode, not per switch or keystroke.
+4. With a normal (unelevated) app, force an injection failure (e.g. a
+   foreground app that rejects synthetic input) and check the latch balloon:
+   it must say "Typing could not be injected into this app. Keys pass
+   through unchanged." with no claim about administrator rights.
+5. With "Start elevated" enabled (docs/ELEVATED_APPS.md), log off/on (or run
+   the scheduled task): Vittix starts elevated and typing in elevated
+   Notepad is translated. Unchecking removes the task (one UAC prompt).
+
+## Elevated-foreground detection
+
+Guards: item 4 detection (real elevation tokens).
+
+1. Unelevated Vittix + elevated allowed app focused: log shows the
+   "Foreground app runs elevated" info line once per window; no watchdog
+   restart lines while typing there.
+2. Elevated Vittix (right-click → Run as administrator) + the same elevated
+   app: typing is translated normally, no elevated balloon.
+3. An elevated app NOT on the allowed list: no balloon (the hint only makes
+   sense where translation is expected).
 
 ## Watchdog (hook re-install)
 

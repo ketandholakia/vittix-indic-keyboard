@@ -21,6 +21,7 @@ type
     lblCycleHotkey: TLabel;
     edtCycleHotkey: TEdit;
     chkIgnoreInjectedInput: TCheckBox;
+    chkStartElevated: TCheckBox;
     lblHotkeyHelp: TLabel;
     btnOK: TButton;
     btnCancel: TButton;
@@ -172,6 +173,7 @@ begin
     Form.memAllowedApps.Lines.Text := Settings.AllowedProcessesText;
     Form.edtLayoutsPath.Text := Settings.LayoutsPath;
     Form.chkIgnoreInjectedInput.Checked := Settings.IgnoreInjectedInput;
+    Form.chkStartElevated.Checked := Settings.StartElevated;
 
     Result := Form.ShowModal = mrOk;
 
@@ -183,6 +185,7 @@ begin
       Settings.AllowedProcessesText := Trim(Form.memAllowedApps.Lines.Text);
       Settings.LayoutsPath := Trim(Form.edtLayoutsPath.Text);
       Settings.IgnoreInjectedInput := Form.chkIgnoreInjectedInput.Checked;
+      Settings.StartElevated := Form.chkStartElevated.Checked;
     end;
   finally
     Form.Free;

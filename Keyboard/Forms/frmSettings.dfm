@@ -3,7 +3,7 @@ object frmSettings: TfrmSettings
   Top = 0
   BorderStyle = bsDialog
   Caption = 'Settings'
-  ClientHeight = 477
+  ClientHeight = 504
   ClientWidth = 460
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
@@ -12,7 +12,7 @@ object frmSettings: TfrmSettings
   Font.Name = 'Segoe UI'
   Font.Style = []
   Position = poScreenCenter
-  Constraints.MinHeight = 477
+  Constraints.MinHeight = 504
   Constraints.MinWidth = 460
   TextHeight = 15
   object lblToggleHotkey: TLabel
@@ -126,9 +126,20 @@ object frmSettings: TfrmSettings
     ShowHint = True
     TabOrder = 6
   end
+  object chkStartElevated: TCheckBox
+    Left = 20
+    Top = 377
+    Width = 420
+    Height = 24
+    Hint = 'Starts Vittix with administrator rights at Windows logon (scheduled task) so typing also works in elevated apps; see docs/ELEVATED_APPS.md'
+    Caption = 'Start elevated at Windows startup'
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 7
+  end
   object lblHotkeyHelp: TLabel
     Left = 20
-    Top = 380
+    Top = 407
     Width = 420
     Height = 60
     AutoSize = False
@@ -137,22 +148,22 @@ object frmSettings: TfrmSettings
   end
   object btnOK: TButton
     Left = 284
-    Top = 446
+    Top = 473
     Width = 75
     Height = 25
     Caption = 'OK'
     Default = True
-    TabOrder = 7
+    TabOrder = 8
     OnClick = btnOKClick
   end
   object btnCancel: TButton
     Left = 365
-    Top = 446
+    Top = 473
     Width = 75
     Height = 25
     Cancel = True
     Caption = 'Cancel'
     ModalResult = 2
-    TabOrder = 8
+    TabOrder = 9
   end
 end

@@ -16,6 +16,9 @@ type
   TKeyboardAppSettingsData = record
     EnableKeyboard: Boolean;
     StartWithWindows: Boolean;
+    // Item 4: autostart via an elevated logon task instead of the Run key
+    // (see docs/ELEVATED_APPS.md). Default off.
+    StartElevated: Boolean;
     IgnoreInjectedInput: Boolean;
     LayoutsPath: string;
     DefaultLayoutID: string;
@@ -35,6 +38,10 @@ type
     // [General]
     EnableKeyboard: Boolean;
     StartWithWindows: Boolean;
+    // Item 4: when on, autostart is a scheduled task at /RL HIGHEST instead
+    // of the HKCU Run key, so typing also works in elevated apps. Default
+    // False; the trade-offs are documented in docs/ELEVATED_APPS.md.
+    StartElevated: Boolean;
     // QW3: the hook filters keystrokes that carry the LLKHF_INJECTED flag
     // when this is on; uncheck only for remote desktop / macro tools that
     // must drive the mapping. Default True preserves hook history.
@@ -205,6 +212,7 @@ begin
   // [General]
   EnableKeyboard := FIni.ReadBool('General', 'EnableKeyboard', True);
   StartWithWindows := FIni.ReadBool('General', 'StartWithWindows', False);
+  StartElevated := FIni.ReadBool('General', 'StartElevated', False);
   IgnoreInjectedInput := FIni.ReadBool('General', 'IgnoreInjectedInput', True);
 
   // [Layouts]
@@ -246,6 +254,7 @@ begin
 
   FIni.WriteBool('General', 'EnableKeyboard', EnableKeyboard);
   FIni.WriteBool('General', 'StartWithWindows', StartWithWindows);
+  FIni.WriteBool('General', 'StartElevated', StartElevated);
   FIni.WriteBool('General', 'IgnoreInjectedInput', IgnoreInjectedInput);
   FIni.WriteString('General', 'TargetProcessName', Trim(TargetProcessName));
   FIni.WriteString('General', 'AllowedProcesses', Trim(AllowedProcessesText));

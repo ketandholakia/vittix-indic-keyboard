@@ -28,6 +28,14 @@ type
 
   TOnKeyChar = function(const AChar: string): TInjectionOutcome of object;
 
+  // Item 4: fired at the END of HandleForegroundChanged - i.e. from the
+  // WinEvent foreground sink (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
+  // delivered on the installing thread's message loop), NEVER from inside
+  // the keyboard LL callback. The tray uses it to surface the
+  // elevated-foreground hint; handlers must stay cheap and marshal any UI
+  // work back to their own message handler.
+  TForegroundChangedNotification = reference to procedure;
+
   // M2.2: hook-policy dependencies. Every field is a narrow replaceable seam;
   // a nil field selects the production (Win32-backed) implementation. Tests
   // install deterministic fakes so the consume/pass-through policy can be
@@ -117,6 +125,17 @@ procedure HandleForegroundChanged;
 // WM_INPUT Raw Input mouse path), which maps RI_MOUSE_* button flags onto
 // these messages.
 procedure HandleMouseClickReset(AWParam: WPARAM);
+
+// Item 4: subscribe to (or clear, nil) the end-of-foreground-change
+// notification. The WinEvent sink is installed on the UI thread, so the
+// notification runs there; it must not do UI or cross-process work inline.
+procedure SetForegroundChangedNotification(
+  ANotify: TForegroundChangedNotification);
+// Item 4: whether the CURRENT foreground process is on the allowed list (or
+// is the primary target) - the same decision the per-keystroke policy
+// makes, exported for the tray's elevated-app hint. Runs through the policy
+// seam, so tests see the faked foreground.
+function IsForegroundAppAllowed: Boolean;
 
 // Item 2: the Raw Input mouse adapter. AButtonFlags is RAWMOUSE's
 // usButtonFlags word; button DOWNS map onto the click-reset policy above,
@@ -255,6 +274,8 @@ var
   KeyHandler: TOnKeyChar = nil;
   TargetProcessName: string = '';
   AllowedProcessNames: string = '';
+  // Item 4: the tray's foreground-change subscriber (elevated-app hint).
+  OnForegroundChangedNotify: TForegroundChangedNotification = nil;
   // Review fix (issue 2): the allowed list is parsed ONCE when it is set,
   // never on the per-keystroke path. Entries are already Trim'd and
   // non-empty; matching below is a plain iteration over this cache.
@@ -1348,6 +1369,31 @@ begin
     on E: Exception do
       LogError('Foreground-change reset failed: ' + E.Message);
   end;
+  // Item 4: the tray's subscriber (elevated-app hint) runs here - in the
+  // WinEvent foreground sink on the message loop, NOT in the keyboard LL
+  // callback. A failing subscriber must not break the reset chain above.
+  if Assigned(OnForegroundChangedNotify) then
+    try
+      OnForegroundChangedNotify();
+    except
+      on E: Exception do
+        LogError('Foreground-change notification failed: ' + E.Message);
+    end;
+end;
+
+procedure SetForegroundChangedNotification(
+  ANotify: TForegroundChangedNotification);
+begin
+  OnForegroundChangedNotify := ANotify;
+end;
+
+function IsForegroundAppAllowed: Boolean;
+begin
+  // The per-keystroke allow decision, exported for the tray's one-time
+  // elevated-app balloon: only apps the user actually expects translation in
+  // deserve the "run Vittix as administrator" hint. Through the policy seam,
+  // so tests observe their faked foreground process.
+  Result := IsTargetAppActive;
 end;
 
 { Item (mouse click reset): the click policy. Only button DOWNS reset — a

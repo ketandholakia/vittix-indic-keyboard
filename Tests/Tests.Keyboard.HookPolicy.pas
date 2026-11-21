@@ -65,6 +65,8 @@ type
     [Test]
     procedure ForegroundChange_ReArmsTrippedInjectionLatch_NotifyFiresOncePerTrip;
     [Test]
+    procedure ForegroundChangedNotification_FiresAndAllowedCheckFollowsPolicy;
+    [Test]
     procedure EmptyKeyConversion_PassesThrough;
     [Test]
     procedure ExtendedKey_PassesEmbeddedScanPrefix;
@@ -442,6 +444,40 @@ begin
     end;
   finally
     StatusEvents.Free;
+  end;
+end;
+
+// Item 4: the foreground-change notification (the tray's elevated-app hint
+// entry point) fires once per HandleForegroundChanged - i.e. from the
+// WinEvent sink, never the keyboard callback - and the exported
+// allowed-foreground check runs through the policy seam, so the tray's
+// "is this app worth an elevated hint" decision observes the same faked
+// foreground the per-keystroke policy does.
+procedure THookPolicyTests.ForegroundChangedNotification_FiresAndAllowedCheckFollowsPolicy;
+var
+  Fired: Integer;
+begin
+  Fired := 0;
+  SetForegroundChangedNotification(
+    procedure
+    begin
+      Inc(Fired);
+    end);
+  try
+    GFakeProcess := 'notepad.exe';
+    Assert.IsTrue(IsForegroundAppAllowed,
+      'the faked allowed foreground must pass the exported check');
+
+    GFakeProcess := 'cmd.exe';
+    Assert.IsFalse(IsForegroundAppAllowed,
+      'a disallowed foreground must fail it');
+
+    HandleForegroundChanged;
+    HandleForegroundChanged;
+    Assert.AreEqual(2, Fired,
+      'the notification must fire exactly once per foreground change');
+  finally
+    SetForegroundChangedNotification(nil);
   end;
 end;
 

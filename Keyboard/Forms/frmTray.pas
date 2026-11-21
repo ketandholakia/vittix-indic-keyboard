@@ -45,6 +45,10 @@ const
   // 0 = latch tripped. Lives here (interface) because the message-method
   // directive below must see it.
   WM_APP_INJECTION_STATUS = WM_APP + 1;
+  // Item 4: posted by the foreground-change notification (the WinEvent
+  // sink's subscriber) so the elevated-app check and its one-time balloon
+  // run on the normal message loop, never inside a hook callback.
+  WM_APP_ELEVATED_FOREGROUND = WM_APP + 2;
 
 type
   TfrmTray = class(TForm)
@@ -111,6 +115,15 @@ type
     // PostMessage - this class IS that contract (see InjectionLatch.pas).
     FLatchMarshaller: TInjectionLatchMarshaller;
 
+    // Item 4: elevation UX. FSelfElevated is computed once at startup;
+    // FElevatedForeground tracks "the current foreground app is elevated,
+    // unelevated-us, and on the allowed list" for the hint suffix;
+    // FElevatedBalloonShownForWnd gives the one-balloon-per-window-episode
+    // rule (a new window in the same process gets a fresh balloon).
+    FSelfElevated: Boolean;
+    FElevatedForeground: Boolean;
+    FElevatedBalloonShownForWnd: HWND;
+
     // Item 3a (watchdog): periodic liveness check of the LL keyboard hook.
     // Windows silently removes hooks whose callback exceeds its timeout, so a
     // UI stall can kill system-wide typing; this timer re-installs.
@@ -128,6 +141,11 @@ type
 
     procedure HookWatchdogTick(Sender: TObject);
     function HandleRawKey(const AChar: string): TInjectionOutcome;
+    // Item 4: the KeyboardHook foreground-change subscriber. Runs in the
+    // WinEvent sink (message loop, not the keyboard callback); all it may do
+    // is PostMessage - the check, balloon and hint work happen in
+    // WMAppElevatedForeground.
+    procedure ForegroundChangedFromHook;
     function TrayHint: string;
     procedure AddAllowedApplication;
     procedure AddStartupNotice(const Msg: string);
@@ -164,6 +182,8 @@ type
     // Item 3: posted by the latch marshaller from inside the LL keyboard
     // hook callback; only the message handler does real work.
     procedure WMAppInjectionStatus(var Msg: TMessage); message WM_APP_INJECTION_STATUS;
+    // Item 4: posted by the foreground-change subscriber (WinEvent sink).
+    procedure WMAppElevatedForeground(var Msg: TMessage); message WM_APP_ELEVATED_FOREGROUND;
     // Item 1: Raw Input delivery (RIDEV_INPUTSINK keeps WM_INPUT coming even
     // while the tray window is not foreground). All decoding stays inside
     // KeyboardHook; the tray only forwards the handle.
@@ -402,6 +422,20 @@ begin
 
   BuildLayoutMenu;
 
+  // Item 4: elevation UX plumbing. Self elevation is fixed for the process
+  // lifetime; the foreground-change subscriber (installed before
+  // InstallKeyboardHook, which sets up the WinEvent sink) posts
+  // WM_APP_ELEVATED_FOREGROUND so the elevated-app check, its one-time
+  // balloon and the hint suffix all run on the normal message loop.
+  FSelfElevated := IsProcessElevated(GetCurrentProcessId);
+  LogInfo(Format('Process elevation: self=%s (typing in elevated apps needs '
+    + 'Vittix itself elevated)', [BoolToStr(FSelfElevated, True)]));
+  SetForegroundChangedNotification(ForegroundChangedFromHook);
+  if GAppSettings.StartElevated and (not FSelfElevated) then
+    AddStartupNotice('"Start elevated" is enabled but Vittix is not running '
+      + 'as administrator, so elevated apps will not be translated. '
+      + 'Relaunch Vittix as administrator (see docs/ELEVATED_APPS.md).');
+
   // Review fix (issue 8): a hook installation failure (another LL hook
   // refusing us, security software, desktop-less session) must not escape
   // FormCreate and kill the startup. Degrade to "not translating" — the
@@ -586,6 +620,10 @@ begin
   // hovering the blocked icon explains why the "enabled" engine looks greyed.
   if FInjectionBlocked then
     Result := Result + ' - Typing blocked in this app';
+  // Item 4: the elevated-app hint explains why an "enabled" engine will not
+  // translate here BEFORE the user types a single letter.
+  if FElevatedForeground then
+    Result := Result + ' - Elevated app: run Vittix as administrator to type here';
 end;
 
 
@@ -603,8 +641,12 @@ begin
       Exit;   // same episode: one balloon, one icon update
     FInjectionBlocked := True;
     LogError('Injection latch tripped; keys pass through unchanged');
-    Notify('Typing is blocked in this app, probably because it is running as '
-      + 'administrator. Keys pass through unchanged.');
+    // Item 4: deliberately no admin claim - SendInput's return value does
+    // NOT report UIPI blocking, so the actual cause is unknowable here.
+    // The elevated case is announced proactively by
+    // WMAppElevatedForeground instead.
+    Notify('Typing could not be injected into this app. Keys pass through '
+      + 'unchanged.');
     UpdateTrayIcon;
   end
   else if FInjectionBlocked then
@@ -615,6 +657,46 @@ begin
   end;
 end;
 
+{ Item 4: the WinEvent foreground-change subscriber. HandleForegroundChanged
+  (which runs in the foreground WinEvent sink, on the message loop but still
+  a hook callback) has already refreshed the elevation cache and reset the
+  engine; the only allowed work here is the post. }
+procedure TfrmTray.ForegroundChangedFromHook;
+begin
+  PostMessage(Handle, WM_APP_ELEVATED_FOREGROUND, 0, 0);
+end;
+
+{ Item 4: elevated-app detection UX. SendInput does not report UIPI blocks
+  and an unelevated LL hook is not called for elevated windows, so in an
+  elevated app typing simply stays native - detected proactively here,
+  per foreground change: if THIS process is unelevated while the foreground
+  process is elevated and on the allowed list, tell the user once per
+  window episode how to fix it. The hint suffix stays until the foreground
+  changes away. }
+procedure TfrmTray.WMAppElevatedForeground(var Msg: TMessage);
+var
+  Wnd: HWND;
+  WasElevated: Boolean;
+begin
+  Wnd := GetForegroundWindow;
+  WasElevated := FElevatedForeground;
+  FElevatedForeground := (not FSelfElevated) and ForegroundIsElevated and
+    IsForegroundAppAllowed;
+
+  if FElevatedForeground and (Wnd <> 0) and
+     (Wnd <> FElevatedBalloonShownForWnd) then
+  begin
+    FElevatedBalloonShownForWnd := Wnd;
+    LogInfo(Format('Foreground app runs elevated (hwnd=%d); typing stays '
+      + 'native until Vittix runs as administrator', [Wnd]));
+    Notify('This app runs as administrator. Run Vittix as administrator to '
+      + 'type here.');
+  end;
+
+  if FElevatedForeground <> WasElevated then
+    UpdateTrayIcon;   // refresh the hint suffix only on a real change
+end;
+
 procedure TfrmTray.FormDestroy(Sender: TObject);
 begin
   // Item 3a: release the WTS registration before the window handle dies.
@@ -622,6 +704,7 @@ begin
   FreeAndNil(FHookWatchdog);
   SetInjectionStatusCallback(nil);
   FreeAndNil(FLatchMarshaller);
+  SetForegroundChangedNotification(nil);
   UnregisterConfiguredHotkeys;
   FreeAndNil(FOSK);
   FreeAndNil(FIconEnabled);
@@ -1139,6 +1222,7 @@ function TfrmTray.CaptureCurrentSettings: TKeyboardAppSettingsData;
 begin
   Result.EnableKeyboard := GAppSettings.EnableKeyboard;
   Result.StartWithWindows := GAppSettings.StartWithWindows;
+  Result.StartElevated := GAppSettings.StartElevated;
   Result.IgnoreInjectedInput := GAppSettings.IgnoreInjectedInput;
   Result.LayoutsPath := GAppSettings.LayoutsPath;
   Result.DefaultLayoutID := GAppSettings.DefaultLayoutID;
@@ -1215,6 +1299,7 @@ begin
 
   GAppSettings.EnableKeyboard := Settings.EnableKeyboard;
   GAppSettings.StartWithWindows := Settings.StartWithWindows;
+  GAppSettings.StartElevated := Settings.StartElevated;
   GAppSettings.IgnoreInjectedInput := Settings.IgnoreInjectedInput;
   GAppSettings.LayoutsPath := IncludeTrailingPathDelimiter(Settings.LayoutsPath);
   GAppSettings.DefaultLayoutID := Settings.DefaultLayoutID;
@@ -1247,10 +1332,29 @@ begin
   SetIgnoreInjectedInput(GAppSettings.IgnoreInjectedInput);
   UpdateTrayIcon;
 
-  if GAppSettings.StartWithWindows then
-    EnableStartup(APP_RUN_NAME, Application.ExeName)
-  else
+  // Item 4: "Start elevated" replaces the Run key with a logon scheduled
+  // task at /RL HIGHEST, so autostarted Vittix can also translate in
+  // elevated apps (trade-offs in docs/ELEVATED_APPS.md). Exactly one
+  // autostart mechanism is ever registered; creating or deleting the
+  // elevated task shows one UAC prompt.
+  if GAppSettings.StartElevated then
+  begin
     DisableStartup(APP_RUN_NAME);
+    if not EnableStartupElevated(APP_RUN_NAME, Application.ExeName) then
+      Notify('The elevated startup task could not be registered (it needs a '
+        + 'UAC confirmation). Windows startup was not changed; see '
+        + 'docs/ELEVATED_APPS.md.');
+  end
+  else
+  begin
+    if not DisableStartupElevated(APP_RUN_NAME) then
+      LogError('The elevated startup task could not be removed; delete the '
+        + 'scheduled task "' + APP_RUN_NAME + '" manually');
+    if GAppSettings.StartWithWindows then
+      EnableStartup(APP_RUN_NAME, Application.ExeName)
+    else
+      DisableStartup(APP_RUN_NAME);
+  end;
 
   GAppSettings.Save;
   RegisterConfiguredHotkeys;

@@ -172,6 +172,7 @@ begin
   FSettings := NewSettings;
   FSettings.EnableKeyboard := False;
   FSettings.IgnoreInjectedInput := False;
+  FSettings.StartElevated := True;
   FSettings.TargetProcessName := 'TestApp.exe';
   FSettings.AllowedProcessesText := 'App1.exe, App2.exe';
   FSettings.ToggleHotkeyText := 'Ctrl+Shift+F12';
@@ -187,6 +188,8 @@ begin
     Assert.IsFalse(Second.EnableKeyboard);
     Assert.IsFalse(Second.IgnoreInjectedInput,
       'QW3: the injected-input preference must persist');
+    Assert.IsTrue(Second.StartElevated,
+      'item 4: the elevated-autostart preference must persist');
     Assert.AreEqual('TestApp.exe', Second.TargetProcessName);
     Assert.AreEqual('App1.exe, App2.exe', Second.AllowedProcessesText);
     Assert.AreEqual('Ctrl+Shift+F12', Second.ToggleHotkeyText);
@@ -208,6 +211,8 @@ begin
 
   Assert.IsTrue(FSettings.EnableKeyboard);
   Assert.IsFalse(FSettings.StartWithWindows);
+  Assert.IsFalse(FSettings.StartElevated,
+    'item 4: elevated autostart must be opt-in (default off)');
   Assert.IsTrue(FSettings.IgnoreInjectedInput,
     'QW3: default must preserve the hook behavior of ignoring injected input');
   // Item 8d: neutral defaults - a fresh install points at NO app (fail
