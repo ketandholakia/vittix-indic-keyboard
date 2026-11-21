@@ -622,26 +622,40 @@ begin
     'after invalidation the same window must resolve to the same name');
 end;
 
-// Item 3a (watchdog): Windows silently removes WH_KEYBOARD_LL hooks whose
-// callback exceeds the timeout. The liveness decision is a pure function
-// (heartbeat vs GetLastInputInfo) and is pinned here; the Win32 re-install
-// itself stays untested (no real global hook may be installed in tests), and
-// both restart entries are guarded no-ops while no hook is installed, which
-// the no-op tests below also pin.
+// Item 3a (watchdog), reworked by item 1: Windows silently removes
+// WH_KEYBOARD_LL hooks whose callback exceeds the timeout. The liveness
+// decision is a pure function (hook heartbeat vs the Raw Input KEYBOARD
+// tick - never GetLastInputInfo, which also counts the mouse and made
+// mouse-only sessions look like a dead hook) and is pinned here; the Win32
+// re-install itself stays untested (no real global hook may be installed in
+// tests), and both restart entries are guarded no-ops while no hook is
+// installed, which the no-op tests below also pin.
 type
   [TestFixture]
   THookWatchdogTests = class
 public
   [Test]
-  procedure HeartbeatStale_InputNewerThanHeartbeat_BeyondWindow;
+  procedure MouseOnlyActivity_IsNeverStale;
   [Test]
-  procedure HeartbeatFresh_IsNotStale;
+  procedure HealthyTyping_IsNotStale;
   [Test]
-  procedure HeartbeatOlderButNoNewerInput_IsNotStale;
+  procedure RawKeyNewerThanHeartbeatBy20s_IsStale;
+  [Test]
+  procedure HeartbeatAtOrAfterRawKey_IsNotStale;
   [Test]
   procedure HeartbeatStale_TickWrapAround;
   [Test]
+  procedure ElevatedForeground_IsNeverStale;
+  [Test]
+  procedure ForcedRestart_IsThrottledToOncePerMinute;
+  [Test]
   procedure HeartbeatTouch_RoundTrip;
+  [Test]
+  procedure NoteRawKeyboardInput_RoundTrip;
+  [Test]
+  procedure DispatchRawInput_InvalidHandle_FailsOpen;
+  [Test]
+  procedure IsProcessElevated_FailsOpen_OnUnopenablePid;
   [Test]
   procedure NoHookInstalled_RestartEntriesAreSafeNoOps;
   [Test]
@@ -731,37 +745,79 @@ begin
   end;
 end;
 
-procedure THookWatchdogTests.HeartbeatStale_InputNewerThanHeartbeat_BeyondWindow;
+// Item 1: mouse-only use for 10 minutes. The mouse never touches the raw
+// KEYBOARD tick (the retired GetLastInputInfo probe counted it - the false
+// positive this rework removes), so neither "no key ever" nor "a key 60 s
+// ago" counts as typing right now.
+procedure THookWatchdogTests.MouseOnlyActivity_IsNeverStale;
 begin
-  // System input at t=130000, heartbeat last refreshed at t=1000 (never ran
-  // again): the hook missed input and is beyond the stale window -> dead.
-  Assert.IsTrue(HookHeartbeatIsStale(200000, 1000, 130000));
+  Assert.IsFalse(HookHeartbeatIsStale(600000, 1000, 0),
+    'no physical key ever recorded cannot prove a dead hook');
+  Assert.IsFalse(HookHeartbeatIsStale(600000, 1000, 540000),
+    'a key pressed 60 s ago is not recent typing (not within ~10 s)');
 end;
 
-procedure THookWatchdogTests.HeartbeatFresh_IsNotStale;
+// Item 1: healthy typing. WM_INPUT is posted after the LL callback saw the
+// same event, so the heartbeat trails the raw key by milliseconds.
+procedure THookWatchdogTests.HealthyTyping_IsNotStale;
 begin
-  // The hook saw input 5 s ago (a normal typing pause): alive.
-  Assert.IsFalse(HookHeartbeatIsStale(200000, 195000, 199000));
+  Assert.IsFalse(HookHeartbeatIsStale(200000, 199400, 199900),
+    'a heartbeat 500 ms behind the raw key is a healthy hook');
+  Assert.IsFalse(HookHeartbeatIsStale(200000, 199500, 199900),
+    'even a full 5 s typing pause is still inside the lag window');
 end;
 
-procedure THookWatchdogTests.HeartbeatOlderButNoNewerInput_IsNotStale;
+// Item 1: the user IS typing (key 2 s ago) but the hook last reported
+// 22 s ago - keystrokes reached Windows that the hook never saw -> dead.
+procedure THookWatchdogTests.RawKeyNewerThanHeartbeatBy20s_IsStale;
 begin
-  // No system input at all since the heartbeat (idle machine, no mouse,
-  // no keyboard): absence of keystrokes proves nothing -> alive.
-  Assert.IsFalse(HookHeartbeatIsStale(200000, 1000, 500));
+  Assert.IsTrue(HookHeartbeatIsStale(120000, 98000, 118000));
+end;
+
+// Item 1: the hook saw everything (heartbeat NEWER than the raw key - its LL
+// callback also fires for foreign injected events): alive.
+procedure THookWatchdogTests.HeartbeatAtOrAfterRawKey_IsNotStale;
+begin
+  Assert.IsFalse(HookHeartbeatIsStale(200000, 199000, 198500));
 end;
 
 procedure THookWatchdogTests.HeartbeatStale_TickWrapAround;
 begin
   // GetTickCount wraps after ~49.7 days; Integer subtraction keeps the
-  // comparison correct across the wrap. Heartbeat $FFFF0000 (just before the
-  // wrap), "now" $20000 (196.6 s after it, past the 120 s window):
-  // input 32.8 s after the heartbeat (newer than it) means dead;
-  // input 8.2 s BEFORE the heartbeat (no missed input) means alive.
-  Assert.IsFalse(HookHeartbeatIsStale(DWORD($20000), DWORD($FFFF0000),
-    DWORD($FFFEE000)), 'no input newer than the heartbeat: alive across the wrap');
-  Assert.IsTrue(HookHeartbeatIsStale(DWORD($20000), DWORD($FFFF0000),
-    DWORD($FFFF8000)), 'input newer than a heartbeat 196 s behind now: dead');
+  // comparison correct across the wrap. Heartbeat $FFFFFF00 (256 ms before
+  // the wrap), raw key 6000 (6256 ms after the heartbeat), now 9000 (the
+  // key is 3 s old - recent): stale across the wrap. The same key observed
+  // 60 s later is no longer recent: not stale.
+  Assert.IsTrue(HookHeartbeatIsStale(DWORD(9000), DWORD($FFFFFF00), DWORD(6000)),
+    'recent raw key newer than the heartbeat by >5 s across the wrap: dead');
+  Assert.IsFalse(HookHeartbeatIsStale(DWORD(66000), DWORD($FFFFFF00), DWORD(6000)),
+    'the same key 60 s later is not recent: alive');
+end;
+
+// Item 1/4: typing into an elevated app never calls an unelevated LL hook
+// (UIPI), so the heartbeat goes stale while the raw key stays fresh - the
+// elevated-foreground guard must suppress the restart.
+procedure THookWatchdogTests.ElevatedForeground_IsNeverStale;
+begin
+  Assert.IsFalse(HookWatchdogShouldRestart(120000, 98000, 118000, True),
+    'an elevated foreground window must never trip the watchdog');
+  Assert.IsTrue(HookWatchdogShouldRestart(120000, 98000, 118000, False),
+    'the same pattern without elevation is a dead hook');
+end;
+
+// Item 1: forced (stale-handle) restarts are throttled to one per minute so
+// a misdetection can never thrash re-installs.
+procedure THookWatchdogTests.ForcedRestart_IsThrottledToOncePerMinute;
+begin
+  Assert.IsFalse(WatchdogRestartAllowed(89000, 30000),
+    'a forced restart 59 s after the previous one is throttled');
+  Assert.IsTrue(WatchdogRestartAllowed(90000, 30000),
+    'a forced restart 60 s after the previous one is allowed');
+  // Wrap: last restart $FFFFF000 (4096 ms before the wrap).
+  Assert.IsFalse(WatchdogRestartAllowed(DWORD(54904), DWORD($FFFFF000)),
+    'throttled across the tick wrap (59 s elapsed)');
+  Assert.IsTrue(WatchdogRestartAllowed(DWORD(55904), DWORD($FFFFF000)),
+    'allowed across the tick wrap (60 s elapsed)');
 end;
 
 procedure THookWatchdogTests.HeartbeatTouch_RoundTrip;
@@ -769,6 +825,39 @@ begin
   TouchHookHeartbeat;
   Assert.AreEqual(GetTickCount, HookHeartbeatTick,
     'TouchHookHeartbeat must stamp the current tick');
+end;
+
+procedure THookWatchdogTests.NoteRawKeyboardInput_RoundTrip;
+begin
+  NoteRawKeyboardInput($12345678);
+  Assert.AreEqual(DWORD($12345678), LastRawKeyboardTick,
+    'NoteRawKeyboardInput must record the tick verbatim');
+end;
+
+// Item 1: a HRAWINPUT that cannot be queried must be ignored, never raise -
+// a dropped event costs nothing (the next keystroke re-proves liveness).
+procedure THookWatchdogTests.DispatchRawInput_InvalidHandle_FailsOpen;
+var
+  Before: DWORD;
+begin
+  Before := LastRawKeyboardTick;
+  DispatchRawInput(0);
+  Assert.AreEqual(Before, LastRawKeyboardTick,
+    'an unqueryable raw input event must leave the tick untouched');
+end;
+
+// Item 4 (detection half): an unopenable PID must report "not elevated" -
+// every failure path fails open rather than raising or blinding the
+// watchdog. The current process must answer stably (its real elevation
+// depends on how the host was started, so only stability is pinned).
+procedure THookWatchdogTests.IsProcessElevated_FailsOpen_OnUnopenablePid;
+begin
+  Assert.IsFalse(IsProcessElevated(0), 'PID 0 cannot be opened: not elevated');
+  Assert.IsFalse(IsProcessElevated($FFFFFFFF),
+    'PID $FFFFFFFF is never a real pid: not elevated');
+  Assert.AreEqual(IsProcessElevated(GetCurrentProcessId),
+    IsProcessElevated(GetCurrentProcessId),
+    'the verdict must be stable for the same process');
 end;
 
 // No real global hook may be installed in tests (working rule #4), so both

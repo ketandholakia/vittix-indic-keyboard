@@ -100,6 +100,10 @@ type
     // UI stall can kill system-wide typing; this timer re-installs.
     FHookWatchdog: TTimer;
 
+    // Item 1: tick of the last FORCED (stale-handle) watchdog restart; seeds
+    // with the creation tick so startup also gets the 60 s no-thrash grace.
+    FLastForcedRestartTick: DWORD;
+
     // The layout and allowed-app submenus are destroyed and rebuilt item by item.
     // Doing that on every popup is a visible hitch with a large layout set, so
     // they are rebuilt only when something they show has actually changed.
@@ -144,6 +148,10 @@ type
     procedure ToggleAppWhitelistItem(Sender: TObject);
   protected
     procedure WMHotKey(var Msg: TWMHotKey); message WM_HOTKEY;
+    // Item 1: Raw Input delivery (RIDEV_INPUTSINK keeps WM_INPUT coming even
+    // while the tray window is not foreground). All decoding stays inside
+    // KeyboardHook; the tray only forwards the handle.
+    procedure WMInput(var Msg: TMessage); message WM_INPUT;
     // Item 3a (watchdog): session unlock and resume-from-sleep can leave the
     // LL keyboard hook silently dead; both transitions restart it.
     procedure WMWtsSessionChange(var Msg: TMessage); message WM_WTSSESSION_CHANGE;
@@ -386,9 +394,20 @@ begin
 
   RegisterConfiguredHotkeys;
 
+  // Item 1: Raw Input keyboard events are the watchdog's physical-keystroke
+  // signal. GetLastInputInfo counted MOUSE input too, so mouse-only sessions
+  // looked like a dead hook and the watchdog thrashed re-installs; the raw
+  // KEYBOARD tick cannot move without a key. Registration failure is logged
+  // and leaves the tick at 0: the staleness rule can never fire, so the
+  // watchdog degrades to the handle-missing check instead of guessing.
+  if not RegisterRawInputSinks(Handle) then
+    LogError('Raw Input keyboard registration failed; the watchdog falls '
+      + 'back to handle checks only');
+  FLastForcedRestartTick := GetTickCount;   // item 1: 60 s startup grace
+
   // Item 3a (watchdog): every 30 s verify the LL hook is still installed AND
-  // alive (heartbeat vs system input), re-install when it is not. Created in
-  // code so the DFM stays untouched.
+  // alive (heartbeat vs raw keystroke tick), re-install when it is not.
+  // Created in code so the DFM stays untouched.
   FHookWatchdog := TTimer.Create(Self);
   FHookWatchdog.Interval := 30000;
   FHookWatchdog.OnTimer := HookWatchdogTick;
@@ -403,15 +422,18 @@ begin
   FlushStartupNotices;
 end;
 
-{ Item 3a: the watchdog tick. Recover a missing handle or explicitly force
+{ Item 1/3a: the watchdog tick. Recover a missing handle or explicitly force
   replacement of a stale nonzero handle:
-  1. The hook handle is gone entirely (something unhooked us).
+  1. The hook handle is gone entirely (something unhooked us) - unchanged.
   2. The handle is still set but Windows stopped dispatching to it (the
-     classic silent removal after a slow callback) - detected by a stale
-     heartbeat while GetLastInputInfo reports input the hook never saw. }
+     classic silent removal after a slow callback) - detected by a recent
+     PHYSICAL keystroke (Raw Input tick) that the heartbeat trails by more
+     than the lag window. Mouse-only activity never moves the raw tick, an
+     elevated foreground window legitimately never calls the hook, and
+     forced restarts are throttled to one per minute. }
 procedure TfrmTray.HookWatchdogTick(Sender: TObject);
 var
-  NowTick, LastInput: DWORD;
+  NowTick: DWORD;
 begin
   if not KeyboardHookInstalled then
   begin
@@ -420,12 +442,24 @@ begin
   end;
 
   NowTick := GetTickCount;
-  LastInput := LastSystemInputTick;
-  // LastSystemInputTick = 0 means GetLastInputInfo failed: unable to judge,
-  // so leave the hook alone (fail-open, never thrash re-installs).
-  if (LastInput <> 0) and
-     HookHeartbeatIsStale(NowTick, HookHeartbeatTick, LastInput) then
-    EnsureKeyboardHookInstalled('watchdog: stale heartbeat, input missed', True);
+  if not HookWatchdogShouldRestart(NowTick, HookHeartbeatTick,
+    LastRawKeyboardTick, ForegroundIsElevated) then
+    Exit;
+  if not WatchdogRestartAllowed(NowTick, FLastForcedRestartTick) then
+    Exit;
+  FLastForcedRestartTick := NowTick;
+  EnsureKeyboardHookInstalled('watchdog: stale heartbeat, input missed', True);
+end;
+
+{ Item 1: Raw Input delivery. RIDEV_INPUTSINK keeps WM_INPUT arriving while
+  the tray window is not foreground, so this is the watchdog's
+  physical-keystroke signal (and, from item 2 on, the mouse click reset).
+  The work stays in KeyboardHook.DispatchRawInput so the Win32 interop has
+  one home; this handler must stay trivial. }
+procedure TfrmTray.WMInput(var Msg: TMessage);
+begin
+  inherited;
+  DispatchRawInput(Msg.LParam);
 end;
 
 procedure TfrmTray.WMWtsSessionChange(var Msg: TMessage);

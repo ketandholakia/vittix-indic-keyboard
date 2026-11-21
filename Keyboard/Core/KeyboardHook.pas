@@ -141,17 +141,26 @@ procedure ClearConsumedKeySet;
 function ProductionVKToUnicode(VKCode: DWORD; ScanCode: DWORD;
   const Modifiers: TKeyModifierState): string;
 
-// Item 3a (watchdog): hook liveness plumbing, exported for the tray's
-// watchdog timer and for tests.
+// Item 3a (watchdog), reworked by item 1: hook liveness plumbing, exported
+// for the tray's watchdog timer and for tests.
 //   TouchHookHeartbeat      - updates the heartbeat tick (the LL callback
 //                             calls this on every event; tests call it
 //                             directly to simulate keystroke activity).
 //   HookHeartbeatTick       - the last heartbeat tick.
-//   LastSystemInputTick     - GetLastInputInfo (mouse AND keyboard), the
-//                             system-wide "input happened" signal.
-//   HookHeartbeatIsStale    - the PURE liveness decision: True means input
-//                             reached the system that the hook never saw,
-//                             i.e. Windows silently removed the hook.
+//   NoteRawKeyboardInput    - records the tick of the last PHYSICAL key
+//                             event seen through Raw Input (the tray's
+//                             WM_INPUT handler calls this; our own injected
+//                             output is excluded by its dwExtraInfo tag).
+//   LastRawKeyboardTick     - that tick (0 = no physical key recorded yet).
+//   DispatchRawInput        - the WM_INPUT body (keyboard liveness today);
+//                             the tray forwards its WM_INPUT lParam here.
+//   RegisterRawInputSinks   - registers the tray window for Raw Input
+//                             keyboard events (RIDEV_INPUTSINK).
+//   HookHeartbeatIsStale    - the PURE staleness decision: True means a
+//                             recent PHYSICAL keystroke exists that the hook
+//                             never saw, i.e. Windows silently removed it.
+//   HookWatchdogShouldRestart - staleness AND the elevated-foreground guard.
+//   WatchdogRestartAllowed  - the "one forced restart per 60 s" throttle.
 //   KeyboardHookInstalled   - True while the LL hook is installed.
 //   EnsureKeyboardHookInstalled - re-installs when missing; AForceRestart
 //                             replaces stale nonzero handles too.
@@ -161,9 +170,16 @@ function ProductionVKToUnicode(VKCode: DWORD; ScanCode: DWORD;
 //                             InstallKeyboardHook).
 procedure TouchHookHeartbeat;
 function HookHeartbeatTick: DWORD;
-function LastSystemInputTick: DWORD;
+procedure NoteRawKeyboardInput(ATick: DWORD);
+function LastRawKeyboardTick: DWORD;
+procedure DispatchRawInput(AHRawInput: THandle);
+function RegisterRawInputSinks(ATargetWnd: HWND): Boolean;
 function HookHeartbeatIsStale(const ANowTick, AHeartbeatTick,
-  ALastInputTick: DWORD): Boolean;
+  ARawKeyTick: DWORD): Boolean;
+function HookWatchdogShouldRestart(const ANowTick, AHeartbeatTick,
+  ARawKeyTick: DWORD; AForegroundElevated: Boolean): Boolean;
+function WatchdogRestartAllowed(const ANowTick,
+  ALastForcedRestartTick: DWORD): Boolean;
 function KeyboardHookInstalled: Boolean;
 function EnsureKeyboardHookInstalled(const AReason: string;
   AForceRestart: Boolean = False): Boolean;
@@ -190,6 +206,19 @@ function GetUSLayoutHKL: HKL;
 // go through THookPolicyDependencies.GetForegroundProcessName.
 function ProductionForegroundProcessName: string;
 procedure InvalidateForegroundCache;
+
+// Item 4 (detection half; the tray UX lands with item 4): whether a process
+// runs elevated, and the cached verdict for the current foreground window.
+//   IsProcessElevated          - the one-shot query (fail-open: ANY failure
+//                                reports "not elevated").
+//   UpdateForegroundElevationCache - recomputes the verdict; called once per
+//                                foreground change from
+//                                HandleForegroundChanged, never per keystroke.
+//   ForegroundIsElevated       - the cached verdict (False until the first
+//                                foreground change fills it).
+function IsProcessElevated(APid: DWORD): Boolean;
+procedure UpdateForegroundElevationCache;
+function ForegroundIsElevated: Boolean;
 
 // Item 8e: the first child window of AFrameWnd owned by a different PID
 // (0 = none). Exported for tests only.
@@ -220,6 +249,10 @@ var
   // Item 3a: GetTickCount of the most recent LL hook callback, the watchdog's
   // liveness heartbeat.
   gHookHeartbeat: DWORD = 0;
+  // Item 1: GetTickCount of the most recent PHYSICAL keystroke seen through
+  // Raw Input (WM_INPUT in the tray). 0 = nothing recorded yet, which the
+  // staleness rule treats as "cannot judge" (never stale).
+  gLastRawKeyTick: DWORD = 0;
   // Item 3a: True while recovery of this process's hook is wanted.
   // The watchdog re-installs only hooks this process owned and lost; hosts
   // that deliberately run hook-less (tests) are never touched.
@@ -263,12 +296,22 @@ const
   // passed to MapVirtualKeyEx(MAPVK_VSC_TO_VK_EX) (item 9.2).
   SCANCODE_EXTENDED_PREFIX = $E0;
 
-  // Item 3a (watchdog): a heartbeat older than this while the system recorded
-  // input the hook never saw counts as "Windows removed the hook". Chosen
-  // generous so a mouse-only minute (mouse moves update GetLastInputInfo but
-  // never touch a KEYBOARD hook) does not produce spurious re-installs; a
-  // genuinely typing session refreshes the heartbeat within seconds.
-  HOOK_WATCHDOG_STALE_MS = 120000;
+  // Item 1 (watchdog): a physical key seen by Raw Input within the last ~10 s
+  // counts as "the user is typing right now"; an older raw key proves
+  // nothing about hook liveness. This is what finally separates mouse-only
+  // sessions from missed keystrokes: the mouse never touches the raw
+  // KEYBOARD tick.
+  RAW_KEY_RECENT_MS = 10000;
+
+  // Item 1 (watchdog): WM_INPUT is posted AFTER the LL hook callback saw the
+  // same event, so a healthy hook's heartbeat trails the raw key by
+  // milliseconds. Trailing by more than ~5 s means keystrokes reached Windows
+  // that the hook never saw - Windows silently removed it.
+  HEARTBEAT_LAG_MS = 5000;
+
+  // Item 1 (watchdog): forced (stale-handle) restarts are throttled to at
+  // most one per minute, so even a misdetection can never thrash re-installs.
+  WATCHDOG_FORCED_RESTART_MIN_MS = 60000;
 
 { Item 7: kernel32's QueryFullProcessImageName is not declared in the RTL. It
   works with PROCESS_QUERY_LIMITED_INFORMATION and resolves image paths across
@@ -293,6 +336,74 @@ var
   CachedForegroundWnd: HWND = 0;
   CachedForegroundPid: DWORD = 0;
   CachedForegroundName: string = '';
+  // Item 4: elevation verdict for the foreground window, refreshed once per
+  // foreground change - never per keystroke. Deliberately SEPARATE from the
+  // name cache above: HandleForegroundChanged invalidates the name, but the
+  // watchdog must keep reading the (old or new) elevation verdict until the
+  // change handler recomputes it, so it carries its own window identity.
+  CachedForegroundElevatedWnd: HWND = 0;
+  CachedForegroundElevatedPid: DWORD = 0;
+  CachedForegroundElevated: Boolean = False;
+
+{ Item 4: whether a process runs elevated. OpenProcess +
+  PROCESS_QUERY_LIMITED_INFORMATION works from an unelevated caller against
+  elevated processes (unlike full-query rights), and OpenProcessToken with
+  TOKEN_QUERY on that handle answers TokenElevation. EVERY failure path
+  returns False - fail-open, matching the hook's philosophy: a wrong "not
+  elevated" costs at most a conservative watchdog, a wrong "elevated" would
+  blind it. Exported so tests can pin the fail-open contract. }
+function IsProcessElevated(APid: DWORD): Boolean;
+var
+  ProcessHandle, TokenHandle: THandle;
+  Elevation: TTokenElevation;
+  ReturnLength: DWORD;
+begin
+  Result := False;
+  ProcessHandle := OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, APid);
+  if ProcessHandle = 0 then
+    Exit;
+  try
+    if not OpenProcessToken(ProcessHandle, TOKEN_QUERY, TokenHandle) then
+      Exit;
+    try
+      ReturnLength := 0;
+      if not GetTokenInformation(TokenHandle, TokenElevation,
+        @Elevation, SizeOf(Elevation), ReturnLength) then
+        Exit;
+      Result := Elevation.TokenIsElevated <> 0;
+    finally
+      CloseHandle(TokenHandle);
+    end;
+  finally
+    CloseHandle(ProcessHandle);
+  end;
+end;
+
+{ Item 4: recompute the elevation verdict for the CURRENT foreground window.
+  Called from HandleForegroundChanged (the WinEvent sink, once per change)
+  and never from the per-keystroke path: OpenProcess + a token query per key
+  would be measurable. A missing foreground window keeps the last verdict -
+  no verdict is strictly safer than a wrong one here. }
+procedure UpdateForegroundElevationCache;
+var
+  Wnd: HWND;
+  Pid: DWORD;
+begin
+  Wnd := GetForegroundWindow;
+  if Wnd = 0 then
+    Exit;
+  GetWindowThreadProcessId(Wnd, Pid);
+  if (Wnd = CachedForegroundElevatedWnd) and (Pid = CachedForegroundElevatedPid) then
+    Exit;
+  CachedForegroundElevated := IsProcessElevated(Pid);
+  CachedForegroundElevatedWnd := Wnd;
+  CachedForegroundElevatedPid := Pid;
+end;
+
+function ForegroundIsElevated: Boolean;
+begin
+  Result := CachedForegroundElevated;
+end;
 
 procedure InvalidateForegroundCache;
 begin
@@ -862,11 +973,13 @@ begin
 end;
 
 { --------------------------------------------------
-  Item 3a: hook liveness plumbing. The heartbeat is one GetTickCount store
-  per keystroke (allocation-free, no I/O); the watchdog compares it against
-  GetLastInputInfo. Windows silently removes WH_KEYBOARD_LL hooks whose
-  callback exceeds the timeout, so a UI stall can kill system-wide typing;
-  the tray's timer uses these to re-install.
+  Item 3a / item 1: hook liveness plumbing. The heartbeat is one GetTickCount
+  store per keystroke (allocation-free, no I/O). The liveness signal is the
+  Raw Input KEYBOARD tick recorded by the tray's WM_INPUT handler: unlike the
+  retired GetLastInputInfo probe it ignores mouse activity, so a mouse-only
+  session can never look like missed keystrokes. Windows silently removes
+  WH_KEYBOARD_LL hooks whose callback exceeds the timeout, so a UI stall can
+  kill system-wide typing; the tray's timer uses these to re-install.
 -------------------------------------------------- }
 procedure TouchHookHeartbeat;
 begin
@@ -878,27 +991,56 @@ begin
   Result := gHookHeartbeat;
 end;
 
-function LastSystemInputTick: DWORD;
-var
-  LastInput: TLastInputInfo;
+procedure NoteRawKeyboardInput(ATick: DWORD);
 begin
-  LastInput.cbSize := SizeOf(TLastInputInfo);
-  if GetLastInputInfo(LastInput) then
-    Result := LastInput.dwTime
-  else
-    Result := 0;   // cannot tell: the caller must treat the hook as alive
+  // Item 1: one DWORD store, called from the tray's message loop (WM_INPUT)
+  // - never from an LL callback. Monotonicity is the caller's concern; a
+  // late-delivered older tick can only make the watchdog MORE conservative.
+  gLastRawKeyTick := ATick;
 end;
 
-// Pure liveness decision, tick arithmetic wrap-safe via Integer subtraction.
-// Dead means: the system recorded input NEWER than our last heartbeat (the
-// hook missed something - Windows removes LL hooks silently) AND the
-// heartbeat is beyond the generous stale window (so a mouse-only minute or
-// a machine whose clock has not ticked yet is not mistaken for a dead hook).
-function HookHeartbeatIsStale(const ANowTick, AHeartbeatTick,
-  ALastInputTick: DWORD): Boolean;
+function LastRawKeyboardTick: DWORD;
 begin
-  Result := (Integer(ALastInputTick - AHeartbeatTick) > 0) and
-    (Integer(ANowTick - AHeartbeatTick) > HOOK_WATCHDOG_STALE_MS);
+  Result := gLastRawKeyTick;
+end;
+
+{ Pure staleness decision, tick arithmetic wrap-safe via Integer subtraction.
+  Stale means: a PHYSICAL key was seen through Raw Input recently (the user
+  IS typing) AND the hook heartbeat trails that key by more than the lag
+  window (WM_INPUT is posted after the LL callback; a healthy hook trails by
+  milliseconds), i.e. keystrokes reached Windows that the hook never saw.
+  Mouse-only activity never moves ARawKeyTick, and ARawKeyTick = 0 (Raw
+  Input registration failed, or no key since startup) can never be stale:
+  absence of keystrokes proves nothing, so the watchdog degrades to the
+  handle-missing check instead of guessing. }
+function HookHeartbeatIsStale(const ANowTick, AHeartbeatTick,
+  ARawKeyTick: DWORD): Boolean;
+begin
+  Result := (ARawKeyTick <> 0) and
+    (Integer(ANowTick - ARawKeyTick) <= RAW_KEY_RECENT_MS) and
+    (Integer(ARawKeyTick - AHeartbeatTick) > HEARTBEAT_LAG_MS);
+end;
+
+{ Item 1/4: the watchdog's complete pure decision. An unelevated WH_KEYBOARD_
+  LL hook is legitimately NOT called while an elevated window has focus
+  (UIPI), so a heartbeat going stale while the user types there is expected
+  behavior, not a dead hook - never restart. }
+function HookWatchdogShouldRestart(const ANowTick, AHeartbeatTick,
+  ARawKeyTick: DWORD; AForegroundElevated: Boolean): Boolean;
+begin
+  Result := (not AForegroundElevated) and
+    HookHeartbeatIsStale(ANowTick, AHeartbeatTick, ARawKeyTick);
+end;
+
+{ Item 1: at most one forced restart per WATCHDOG_FORCED_RESTART_MIN_MS. The
+  tray seeds ALastForcedRestartTick with its creation tick, which doubles as
+  a startup grace period; 0 (never restarted, fresh boot) blocks only while
+  the machine has been up for less than a minute. }
+function WatchdogRestartAllowed(const ANowTick,
+  ALastForcedRestartTick: DWORD): Boolean;
+begin
+  Result := (Integer(ANowTick - ALastForcedRestartTick) >=
+    WATCHDOG_FORCED_RESTART_MIN_MS);
 end;
 
 function KeyboardHookInstalled: Boolean;
@@ -922,7 +1064,9 @@ begin
   if not gHookEverInstalled then
     Exit(False);
 
-  LogError('Keyboard hook watchdog: recovery requested (' + AReason +
+  // Item 1: routine watchdog restarts are information, not errors - the
+  // re-install failure path below stays at error level.
+  LogInfo('Keyboard hook watchdog: recovery requested (' + AReason +
     '); re-installing');
   try
     if (KBHook <> 0) and AForceRestart then
@@ -955,6 +1099,114 @@ begin
   RemoveKeyboardHook;
   gHookEverInstalled := True;
   EnsureKeyboardHookInstalled('restart');
+end;
+
+{ --------------------------------------------------
+  Item 1: Raw Input keyboard liveness (WM_INPUT on the tray window).
+
+  The Delphi 12.3 RTL declares none of the Raw Input API (no RAWINPUTDEVICE,
+  RAWINPUT, GetRawInputData or RegisterRawInputDevices anywhere under the RTL
+  source tree - the same gap as KBDLLHOOKSTRUCT above), so the needed
+  declarations live here. Field layouts match the Win32 records exactly.
+-------------------------------------------------- }
+type
+  TRawInputDevice = record
+    usUsagePage: USHORT;
+    usUsage: USHORT;
+    dwFlags: DWORD;
+    hwndTarget: HWND;
+  end;
+
+  TRawInputHeader = record
+    dwType: DWORD;
+    dwSize: DWORD;
+    hDevice: THandle;
+    wParam: WPARAM;
+  end;
+
+  // Win32 RAWMOUSE overlays the button state as a union
+  // { ULONG ulButtons; struct { USHORT usButtonFlags; USHORT usButtonData; }; }
+  // A Delphi variant part must end the record, so the ULONG is declared
+  // directly and the button flags are read as its low word (little-endian
+  // Win32) - exactly how the C union overlays them.
+  TRawMouse = record
+    usFlags: USHORT;
+    ulButtons: ULONG;
+    ulRawButtons: ULONG;
+    lLastX: LONG;
+    lLastY: LONG;
+    ulExtraInformation: ULONG;
+  end;
+
+  TRawKeyboard = record
+    MakeCode: USHORT;
+    Flags: USHORT;        // RI_KEY_MAKE/BREAK/E0/E1 only - no injected bit
+    Reserved: USHORT;
+    VKey: USHORT;
+    uMessage: UINT;
+    ExtraInformation: ULONG;
+  end;
+
+  TRawInput = record
+    Header: TRawInputHeader;
+    case Integer of
+      0: (Mouse: TRawMouse);
+      1: (Keyboard: TRawKeyboard);
+  end;
+
+const
+  RIDEV_INPUTSINK = $00000100;   // deliver WM_INPUT even when not foreground
+  RID_INPUT = $10000000;
+  RIM_TYPEMOUSE = 0;
+  RIM_TYPEKEYBOARD = 1;
+
+function RegisterRawInputDevices(pRawInputDevices: Pointer;
+  uiNumberDevices: UINT; cbSize: UINT): BOOL; stdcall;
+  external user32 name 'RegisterRawInputDevices';
+function GetRawInputData(hRawInput: THandle; uiCommand: UINT; pData: Pointer;
+  var pcbSize: UINT; cbSizeHeader: UINT): UINT; stdcall;
+  external user32 name 'GetRawInputData';
+
+{ Item 1: register the tray window for Raw Input KEYBOARD events with
+  RIDEV_INPUTSINK: WM_INPUT arrives even while the window is not foreground,
+  giving the watchdog a physical-keystroke signal that - unlike the retired
+  GetLastInputInfo probe - ignores mouse activity. Called once from the tray
+  at startup; on failure the raw tick stays 0 and the staleness rule can
+  never fire (handle-missing checks remain), never thrashing restarts. }
+function RegisterRawInputSinks(ATargetWnd: HWND): Boolean;
+var
+  Devices: array[0..0] of TRawInputDevice;
+begin
+  ZeroMemory(@Devices, SizeOf(Devices));
+  Devices[0].usUsagePage := 1;   // generic desktop
+  Devices[0].usUsage := 6;       // keyboard
+  Devices[0].dwFlags := RIDEV_INPUTSINK;
+  Devices[0].hwndTarget := ATargetWnd;
+  Result := RegisterRawInputDevices(@Devices[0], Length(Devices),
+    SizeOf(TRawInputDevice));
+end;
+
+{ Item 1: the WM_INPUT body, invoked by the tray on its normal message loop -
+  never inside an LL callback. Keyboard events refresh the physical-keystroke
+  tick. "Ignore events flagged as injected where the data allows":
+  RAWKEYBOARD.Flags has no injected bit (only MAKE/BREAK/E0/E1 per the Win32
+  docs), but our own SendInput output is recognizable exactly by its
+  dwExtraInfo tag, which Raw Input carries through as ExtraInformation - so
+  it is excluded and our injected text never refreshes the "physical key"
+  signal. Foreign injected events cannot be told apart and count as input,
+  which errs toward (conservative) detection. }
+procedure DispatchRawInput(AHRawInput: THandle);
+var
+  Raw: TRawInput;
+  Size: UINT;
+begin
+  Size := SizeOf(Raw);
+  if GetRawInputData(AHRawInput, RID_INPUT, @Raw, Size,
+    SizeOf(TRawInputHeader)) = UINT($FFFFFFFF) then
+    Exit;   // query failed: this event proves nothing, fail-open
+  if Raw.Header.dwType = RIM_TYPEKEYBOARD then
+    if Raw.Keyboard.ExtraInformation <> ULONG(VITTIX_SENDINPUT_TAG) then
+      NoteRawKeyboardInput(GetTickCount);
 end;
 
 { --------------------------------------------------
@@ -1057,6 +1309,11 @@ end;
 
 procedure HandleForegroundChanged;
 begin
+  // Item 4: refresh the elevation verdict for the NEW foreground window
+  // first (once per change, never per keystroke; OpenProcess + a token query
+  // in this WinEvent callback is cheap and runs on change only). The watchdog
+  // then reads a verdict that matches the window it is judging.
+  UpdateForegroundElevationCache;
   // The typing flow does not survive a foreground switch: whatever was
   // consumed but not yet emitted belongs to the old field, so cancel it
   // without emitting. Also drops the cached foreground process name (item 7),
