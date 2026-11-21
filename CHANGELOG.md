@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `docs/hook-thread-design.md` re-evaluated after items 1–5 (item 6): the dedicated hook thread stays designed-not-implemented. The re-evaluation records what got easier (only one hook left, latch/elevated notifications already posted, pointer no longer stallable, throttled watchdog recovery) and what still blocks it without breaking the existing tests (synchronously-asserted lifecycle seams, immediately-asserted engine mutators, Raw Input's click reset creating the first real cross-thread engine access, no message loop in the test host), and adds a step #0 (post the click reset as a command) to the rollout for whenever stage b is taken up.
+
 - `.gitignore` (item 5d): added `TOOLS.md` anywhere (was root-anchored) and an explicit `vittix_logger_test_*.log` entry documenting the item-5c hazard. The work order's other entries (`*.dcu`, `__history/`, `__recovery/`, `*.identcache`, `*.local`, `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `HEARTBEAT.md`, `USER.md`, `.openclaw/`, `.zcode/`, `.commandcode/`, `.agents/`) were already ignored — verified, not duplicated.
 
 - Logger tests (item 5c) now write into a per-run temp directory under `TPath.GetTempPath` (created in Setup, removed recursively in TearDown) instead of dropping `vittix_logger_test_*.log` files into the working directory whenever the host reported an unusual temp path; a new regression test pins the placement.

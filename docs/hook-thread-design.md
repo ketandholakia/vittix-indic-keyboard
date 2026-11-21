@@ -1,13 +1,17 @@
 # Dedicated hook thread — design write-up (item 3, stage b)
 
-Status: **designed, not implemented.** Stage a (the watchdog) is implemented
-and committed; this document is the structural stage b design. It was not
-attempted because keeping every existing test green while the hook, its
-message loop and the whole engine move to another thread requires
-synchronization around every global the current tests touch synchronously —
-a risk/reward trade-off the watchdog already de-risked (the worst outcome of
-a stalled UI hook today is a logged, automatic re-install, not permanent
-typing loss).
+Status: **designed, not implemented — re-evaluated after the raw-input
+migration (items 1–5, 2026-11-21) and deliberately deferred again.** See
+"Re-evaluation" at the end for what changed, what still blocks, and why the
+risk/reward still favors the watchdog-only recovery.
+
+Stage a (the watchdog) is implemented and committed; this document is the
+structural stage b design. It was originally not attempted because keeping
+every existing test green while the hook, its message loop and the whole
+engine move to another thread requires synchronization around every global
+the current tests touch synchronously — a risk/reward trade-off the
+watchdog already de-risked (the worst outcome of a stalled UI hook today is
+a logged, throttled, automatic re-install, not permanent typing loss).
 
 ## Why the hook is currently on the UI thread
 
@@ -141,10 +145,11 @@ Rules:
 
 ### 6. Known sharp edges
 
-- `ResetInjectionStatus`/latch callback now fires on the hook thread; the
-  tray balloon must marshal to the UI thread (`TThread.Synchronize` or
-  PostMessage) — the current callback contract ("fired on the installing
-  thread") changes.
+- ~~`ResetInjectionStatus`/latch callback now fires on the hook thread; the
+  tray balloon must marshal to the UI thread~~ — **solved by item 3**: the
+  latch notification is a Boolean store + `PostMessage`
+  (`TInjectionLatchMarshaller`), already safe to fire from any thread. The
+  elevated-foreground hint (item 4) posts the same way.
 - `LowLevelHooksTimeout` protects the hook thread too, but engine work on
   the hook thread must still avoid I/O (layout reload stays on the UI
   thread; only the pointer swap is marshaled).
@@ -153,3 +158,71 @@ Rules:
 - The DUnitX host never starts the thread, so a regression that only
   manifests with a live message loop will not be caught by the suite; the
   manual hooks-integration test (Tests/manual, item 9) is the guard.
+
+## Re-evaluation after items 1–5 (2026-11-21) — still blocked, by less
+
+The raw-input migration changed the calculus this design was written
+against. Re-checked against the code as it stands now.
+
+### What got EASIER
+
+1. **The keyboard LL hook is the only hook left.** `WH_MOUSE_LL` is gone
+   (item 2): mouse clicks and the watchdog's liveness signal arrive as
+   `WM_INPUT` messages on the tray window, a message-based, thread-agnostic
+   mechanism by design. Stage b no longer has to budget for a second LL
+   hook's latency at all.
+2. **Two of the sharp edges are already solved** (see §6 above): the latch
+   and elevated-foreground notifications post instead of touching UI, and
+   the output handler was always pure SendInput.
+3. **The worst stall consequence is smaller.** A UI stall can no longer
+   freeze the system pointer (mouse moves bypass this process entirely),
+   and the keyboard-hook removal it can still cause is recovered by the
+   watchdog within one 30 s tick, throttled to one forced restart per
+   60 s, with the elevated-foreground guard suppressing false recoveries.
+
+### What still BLOCKS implementation without breaking the existing tests
+
+1. **The lifecycle seams are synchronous and synchronously asserted.**
+   `THookWatchdogTests` drives `InstallKeyboardHook` /
+   `EnsureKeyboardHookInstalled` / `RestartKeyboardHook` through
+   `THookLifecycleDependencies` fakes and asserts install/remove COUNTS
+   immediately afterwards. Stage b turns those entry points into commands
+   posted to the hook thread (§1); the counts become observable only after
+   the thread processes them, and the DUnitX host has no message loop to
+   pump. Either the tests break, or they stop testing the real path.
+2. **Every engine mutator is called synchronously from the UI thread AND
+   from the test thread with immediate effect.** `SetEngineEnabled`,
+   `SetActiveLayout`, `ResetEngineState`, `ResetInjectionStatus`,
+   `SetAllowedProcessNames`, `HandleForegroundChanged` are asserted by
+   dozens of tests right after invocation (pending state cleared, latch
+   re-armed, buffers reset). Rollout step #1 (a plain lock) would keep them
+   green, but steps #2–#4 move the foreground WinEvent sink and the LL
+   callback onto the hook thread — at which point `HandleForegroundChanged`
+   (reset + re-arm) races the test thread's next keystroke assertion unless
+   every test synchronizes with a thread it was never meant to start.
+3. **Raw Input would create the first genuine cross-thread engine
+   access.** Today `DispatchRawInput` (mouse click reset) and the LL
+   callback run on the same UI thread, touching engine state lock-free.
+   With the LL hook on a dedicated thread, `WM_INPUT` still arrives on the
+   tray window's thread, so `HandleRawMouseInput → ResetPendingOnPassThrough`
+   would mutate engine state from the UI thread while `HandleKeyEvent`
+   reads it on the hook thread. The single `gEngineLock` (§3) becomes a
+   correctness requirement rather than a discipline — and it must cover the
+   pending-state reads the current tests perform without any lock.
+4. **Nothing in the suite exercises a live message loop.** A stage b
+   regression (deadlock at install, a command observed late, a missed
+   WM_QUIT during shutdown) would be invisible to the entire suite; the
+   manual hooks integration test is the only guard, and it drives the
+   current UI-thread install.
+
+### Verdict
+
+Deferred again, with the design updated rather than the code. The remaining
+payoff — a UI stall never even temporarily removing the keyboard hook — is
+real but bounded (the watchdog now recovers it in ≤30 s, quietly, and
+mouse-free UI stalls are rarer with the pointer out of this process), while
+the blocking work is exactly the synchronously-asserted seam surface
+described above. If stage b is taken up later, the rollout order in §5 is
+unchanged, with one addition as step #0: make `DispatchRawInput`'s click
+reset a posted command too, so no engine mutation happens on the tray
+thread at all before the lock lands.
