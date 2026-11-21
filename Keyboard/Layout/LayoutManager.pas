@@ -119,11 +119,17 @@ begin
         Layout := LoadLayoutFromFile(FileName);
         if (Layout.LayoutID <> '') and SeenLayoutIDs.ContainsKey(Layout.LayoutID) then
         begin
+          // Item 5b: say WHICH file won (sorted order loads the winner
+          // first) and surface it in LoadErrors, because the startup/reload
+          // balloon is the only place a user learns their two layouts share
+          // a layout_id and one of them silently never loads.
           LogWarning(Format('Duplicate layout ID "%s" in %s; keeping %s', [
             Layout.LayoutID,
             FileName,
             SeenLayoutIDs[Layout.LayoutID]
           ]));
+          FLoadErrors.Add(Format('%s: duplicate layout_id "%s"; %s is used instead',
+            [FileName, Layout.LayoutID, SeenLayoutIDs[Layout.LayoutID]]));
           Layout.Free;
           Continue;
         end;

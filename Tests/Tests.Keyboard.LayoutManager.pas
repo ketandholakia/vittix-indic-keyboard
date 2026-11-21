@@ -152,11 +152,19 @@ procedure TLayoutManagerTests.Initialize_DuplicateLayoutID_LoadsFirst_LogsWarnin
 begin
   WriteFile('layout1.json', '{"layout_id":"dup","name":"L1","script":"Devanagari","encoding":"UTF-16","layout_type":"typewriter","metadata":{"font_family":"Arial"}}');
   WriteFile('layout2.json', '{"layout_id":"dup","name":"L2","script":"Devanagari","encoding":"UTF-16","layout_type":"typewriter","metadata":{"font_family":"Arial"}}');
-  
+
   FManager.Initialize(FDir);
-  
+
   Assert.AreEqual(1, FManager.LayoutCount, 'Must discard duplicate layout ID');
-  // Order of directory enumeration is not guaranteed, but only 1 should be loaded
+  // Item 5b: the duplicate is surfaced through LoadErrors (the startup and
+  // reload balloon source) AND names the WINNING file - sorted order loads
+  // layout1.json first, so it is the one used.
+  Assert.AreEqual(1, FManager.LoadErrors.Count,
+    'the discarded duplicate must be reported as a load error');
+  Assert.IsTrue(FManager.LoadErrors[0].Contains('duplicate layout_id "dup"'),
+    'the entry must name the duplicated id');
+  Assert.IsTrue(FManager.LoadErrors[0].EndsWith('layout1.json is used instead'),
+    'the entry must say which file won');
 end;
 
 procedure TLayoutManagerTests.Initialize_ClearsPreviousStateAndErrors;
