@@ -69,6 +69,10 @@ object frmTray: TfrmTray
       Caption = '&Reload layouts'
       ShortCut = 116
     end
+    object miLayoutUpdates: TMenuItem
+      Caption = 'Layout updates available'
+      Visible = False
+    end
     object miOpenLogFolder: TMenuItem
       Caption = 'Open log f&older'
     end

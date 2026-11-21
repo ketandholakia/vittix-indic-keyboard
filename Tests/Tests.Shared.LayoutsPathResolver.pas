@@ -63,6 +63,16 @@ type
     procedure SeededUpdate_InvalidManifestFiles_DoesNotBlockStartup;
     [Test]
     procedure SeededUpdate_LockedUserFile_IsLeftAlone_AndOtherFilesContinue;
+    [Test]
+    procedure SeededUpdate_UserModifiedFile_IsCollectedAsWithheld;
+    [Test]
+    procedure SeededUpdate_OrphanLayout_IsLoggedNotDeleted;
+    [Test]
+    procedure SeededReset_BackupsThenCopies_AndUpdatesManifest;
+    [Test]
+    procedure SeededReset_NonAppDataPath_IsRefused;
+    [Test]
+    procedure SeededReset_MissingShippedFile_IsRefused;
   end;
 
 implementation
@@ -444,6 +454,147 @@ begin
 
   Assert.AreEqual('user-edit', TFile.ReadAllText(TPath.Combine(Resolved, 'a.json')));
   Assert.AreEqual('new-layout', TFile.ReadAllText(TPath.Combine(Resolved, 'b.json')));
+end;
+
+// Item 5a: a withheld update (user-modified file with a newer shipped
+// version) is collected into AWithheld so the tray can offer the reset; an
+// unmodified file must NOT appear there.
+procedure TLayoutsPathResolverTests.SeededUpdate_UserModifiedFile_IsCollectedAsWithheld;
+var
+  PerUserRoot, Shipped, Resolved: string;
+  Withheld: TStringList;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'old-shipped');
+  TFile.WriteAllText(TPath.Combine(Resolved, 'clean.json'), 'stable');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'old-shipped');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'clean.json'), 'stable');
+  UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.0', nil);
+
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'my edits');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'fixed-shipped');
+
+  Withheld := TStringList.Create;
+  try
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.1', nil, Withheld);
+    Assert.AreEqual(1, Withheld.Count, 'exactly the user-modified file is withheld');
+    Assert.AreEqual('rem.json', Withheld[0], 'the withheld entry is the seed key');
+    Assert.AreEqual('my edits', TFile.ReadAllText(TPath.Combine(Resolved, 'rem.json')),
+      'the reconcile itself still must not touch the file');
+  finally
+    Withheld.Free;
+  end;
+end;
+
+// Item 5a: a manifest entry whose shipped counterpart is gone but whose
+// per-user file still exists is logged as an orphan and NEVER deleted.
+procedure TLayoutsPathResolverTests.SeededUpdate_OrphanLayout_IsLoggedNotDeleted;
+var
+  PerUserRoot, Shipped, Resolved: string;
+  Log: TStringList;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'gone.json'), 'seeded-1.0');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'gone.json'), 'seeded-1.0');
+  UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.0', nil);
+
+  // The next release drops the layout from the shipped tree.
+  TFile.Delete(TPath.Combine(Shipped, 'gone.json'));
+
+  Log := TStringList.Create;
+  try
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.1', Log);
+    Assert.IsTrue(Log.Text.Contains('orphan layout gone.json'),
+      'the orphan must be reported');
+  finally
+    Log.Free;
+  end;
+  Assert.IsTrue(TFile.Exists(TPath.Combine(Resolved, 'gone.json')),
+    'an orphaned per-user file must never be deleted');
+end;
+
+// Item 5a: the tray's reset action - the user's copy is backed up into
+// _backup, the shipped version copied over it, and the manifest records the
+// shipped hash so the next reconcile stops withholding the file.
+procedure TLayoutsPathResolverTests.SeededReset_BackupsThenCopies_AndUpdatesManifest;
+var
+  PerUserRoot, Shipped, Resolved, BackupFile: string;
+  Withheld: TStringList;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'old-shipped');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'old-shipped');
+  UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.0', nil);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'my edits');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'fixed-shipped');
+
+  Withheld := TStringList.Create;
+  try
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.1', nil, Withheld);
+    Assert.AreEqual(1, Withheld.Count, 'precondition: the update is withheld');
+
+    Assert.IsTrue(ResetSeededLayoutToShipped(Resolved, PerUserRoot, Shipped, 'rem.json'),
+      'the reset must succeed');
+    Assert.AreEqual('fixed-shipped',
+      TFile.ReadAllText(TPath.Combine(Resolved, 'rem.json')),
+      'the shipped version must now be the per-user content');
+    Assert.IsTrue(TDirectory.Exists(TPath.Combine(Resolved, '_backup')),
+      'the user''s copy must have been backed up first');
+    BackupFile := TDirectory.GetFiles(TPath.Combine(Resolved, '_backup'),
+      'rem*.json')[0];
+    Assert.AreEqual('my edits', TFile.ReadAllText(BackupFile),
+      'the backup holds the user''s edited content');
+
+    // The next reconcile no longer withholds (the file matches its record).
+    Withheld.Clear;
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.2', nil, Withheld);
+    Assert.AreEqual(0, Withheld.Count,
+      'after the reset the file must reconcile cleanly again');
+  finally
+    Withheld.Free;
+  end;
+end;
+
+// Item 5a: the reset only ever touches the per-user seeded copy - a custom
+// configured folder belongs to the user entirely.
+procedure TLayoutsPathResolverTests.SeededReset_NonAppDataPath_IsRefused;
+var
+  PerUserRoot, Shipped, Custom: string;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Custom := NewTempDir;
+  TFile.WriteAllText(TPath.Combine(Shipped, 'a.json'), 'shipped');
+  TFile.WriteAllText(TPath.Combine(Custom, 'a.json'), 'mine');
+
+  Assert.IsFalse(ResetSeededLayoutToShipped(Custom, PerUserRoot, Shipped, 'a.json'),
+    'a non-seeded folder must be refused');
+  Assert.AreEqual('mine', TFile.ReadAllText(TPath.Combine(Custom, 'a.json')),
+    'and its files must be untouched');
+end;
+
+procedure TLayoutsPathResolverTests.SeededReset_MissingShippedFile_IsRefused;
+var
+  PerUserRoot, Shipped, Resolved: string;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'a.json'), 'mine');
+
+  Assert.IsFalse(ResetSeededLayoutToShipped(Resolved, PerUserRoot, Shipped, 'a.json'),
+    'a seed key with no shipped file cannot be reset');
+  Assert.AreEqual('mine', TFile.ReadAllText(TPath.Combine(Resolved, 'a.json')));
 end;
 
 procedure TLayoutsPathResolverTests.ReadConfiguredLayoutsPath_ReturnsIniValue_AbsoluteAndRelative;

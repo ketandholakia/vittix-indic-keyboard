@@ -91,9 +91,17 @@ function ResolveLayoutsPath(const AConfiguredPath: string): string;
 // Item (shipped layout updates): reconcile the per-user seeded layouts copy
 // with the shipped tree using the same keyboard-specific environment as
 // ResolveLayoutsPath. Only the per-user copy is reconciled; ALog collects
-// 'info:'/'warning:' lines for the caller to report.
+// 'info:'/'warning:' lines for the caller to report, and AWithheld (item 5a,
+// optional) collects the seed keys of user-modified files an update was
+// withheld for - the tray's "Layout updates available" surface.
 procedure ReconcileSeededLayouts(const AResolvedLayoutsDir, AAppVersion: string;
-  ALog: TStrings);
+  ALog: TStrings; AWithheld: TStrings = nil);
+
+// Item 5a: the tray's "Reset to shipped" action for a withheld layout:
+// backs the user's copy up, copies the shipped version over it and records
+// the shipped hash (see LayoutsPathResolver.ResetSeededLayoutToShipped).
+function ResetSeededLayoutToShipped(const AResolvedLayoutsDir,
+  ASeedKey: string): Boolean;
 
 implementation
 
@@ -117,7 +125,7 @@ begin
 end;
 
 procedure ReconcileSeededLayouts(const AResolvedLayoutsDir, AAppVersion: string;
-  ALog: TStrings);
+  ALog: TStrings; AWithheld: TStrings);
 var
   Provider: TSettingsPathProvider;
   LegacyPath: string;
@@ -131,7 +139,25 @@ begin
 
   LayoutsPathResolver.UpdateSeededLayouts(AResolvedLayoutsDir, AppDataRoot,
     IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName)) + 'layouts',
-    AAppVersion, ALog);
+    AAppVersion, ALog, AWithheld);
+end;
+
+function ResetSeededLayoutToShipped(const AResolvedLayoutsDir,
+  ASeedKey: string): Boolean;
+var
+  Provider: TSettingsPathProvider;
+  LegacyPath: string;
+  AppDataRoot: string;
+begin
+  Provider := GetSettingsPathProvider();
+  if Assigned(Provider) then
+    AppDataRoot := ExtractFileDir(Provider(LegacyPath))
+  else
+    AppDataRoot := LayoutsPathResolver.DefaultAppDataRoot;
+
+  Result := LayoutsPathResolver.ResetSeededLayoutToShipped(AResolvedLayoutsDir,
+    AppDataRoot, IncludeTrailingPathDelimiter(ExtractFilePath(Application.ExeName))
+    + 'layouts', ASeedKey);
 end;
 
 constructor TAppSettings.Create;

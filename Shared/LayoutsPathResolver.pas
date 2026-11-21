@@ -53,9 +53,13 @@ function ReadConfiguredLayoutsPath(const ASettingsIniPath,
     - per-user copy hash == recorded   -> the user never edited it, so a
       shipped file that now differs is OVERWRITTEN (after EnsureBackup);
     - per-user copy hash != recorded (or no record) -> the user modified it:
-      leave it alone, log a warning through ALog (nil-tolerant).
+      leave it alone, log a warning through ALog (nil-tolerant) and add its
+      seed key to AWithheld (nil-tolerant, item 5a) so the tray can offer a
+      "Reset to shipped" action.
   Files the user created (absent from the shipped tree) are never touched;
-  the loop iterates shipped files only.
+  the loop iterates shipped files only. After it, manifest entries whose
+  per-user file still exists while the SHIPPED counterpart is gone are
+  logged as orphans (item 5a) and deliberately never deleted.
 
   Bootstrap: a copy seeded by an older build has no manifest - a per-user
   file whose content EXACTLY matches the shipped file is adopted (hash
@@ -67,7 +71,16 @@ function ReadConfiguredLayoutsPath(const ASettingsIniPath,
   never reconciled. ALog receives 'info: ...' / 'warning: ...' lines for the
   caller to log. }
 procedure UpdateSeededLayouts(const AResolvedLayoutsDir, AAppDataRoot,
-  AFallbackLayoutsDir, AAppVersion: string; ALog: TStrings);
+  AFallbackLayoutsDir, AAppVersion: string; ALog: TStrings;
+  AWithheld: TStrings = nil);
+
+{ Item 5a: the tray's "Reset to shipped" action. Copies the shipped version
+  of ASeedKey over the per-user copy - AFTER backing the user's copy up via
+  EnsureBackup - and records the shipped hash in the manifest, so the next
+  reconcile treats the file as unmodified again. Same per-user-copy guard as
+  UpdateSeededLayouts; False when the file cannot be reset (never raises). }
+function ResetSeededLayoutToShipped(const AResolvedLayoutsDir, AAppDataRoot,
+  AFallbackLayoutsDir, ASeedKey: string): Boolean;
 
 implementation
 
@@ -291,7 +304,8 @@ begin
 end;
 
 procedure UpdateSeededLayouts(const AResolvedLayoutsDir, AAppDataRoot,
-  AFallbackLayoutsDir, AAppVersion: string; ALog: TStrings);
+  AFallbackLayoutsDir, AAppVersion: string; ALog: TStrings;
+  AWithheld: TStrings);
 var
   ExpectedPerUser, ShippedDir, PerUserPath: string;
   ShippedFiles: TArray<string>;
@@ -379,8 +393,12 @@ begin
             end;
           end
           else
+          begin
             SeedLog(ALog, 'warning', 'layout ' + SeedKey +
               ' was modified by the user; leaving it alone (a newer shipped version exists)');
+            if AWithheld <> nil then
+              AWithheld.Add(SeedKey);
+          end;
         end
         else if SameText(UserHash, ShippedHash) then
         begin
@@ -389,17 +407,87 @@ begin
           Manifest.AddOrSetValue(SeedKey, ShippedHash);
         end
         else
+        begin
           SeedLog(ALog, 'warning', 'layout ' + SeedKey +
             ' has no seed record and differs from the shipped file; treating it as user-modified and leaving it alone');
+          if AWithheld <> nil then
+            AWithheld.Add(SeedKey);
+        end;
       except
         on E: Exception do
           SeedLog(ALog, 'warning', 'could not reconcile ' + FileName + ': ' + E.Message);
       end;
     end;
 
+    // Item 5a: orphans - per-user files tracked by the manifest whose
+    // shipped counterpart no longer exists (the layout was removed
+    // upstream). LOGGED ONLY, never deleted: the file may hold the user's
+    // edits, and a stale manifest record is harmless.
+    for SeedKey in Manifest.Keys do
+    begin
+      PerUserPath := TPath.Combine(AResolvedLayoutsDir, ReplaceText(SeedKey, '/', '\'));
+      if (not TFile.Exists(TPath.Combine(ExcludeTrailingPathDelimiter(
+        AFallbackLayoutsDir), ReplaceText(SeedKey, '/', '\')))) and
+         TFile.Exists(PerUserPath) then
+        SeedLog(ALog, 'warning', 'orphan layout ' + SeedKey +
+          ' exists only in your layouts folder (no longer shipped); left in place');
+    end;
+
     SaveSeedManifest(AResolvedLayoutsDir, AAppVersion, Manifest);
   finally
     Manifest.Free;
+  end;
+end;
+
+function ResetSeededLayoutToShipped(const AResolvedLayoutsDir, AAppDataRoot,
+  AFallbackLayoutsDir, ASeedKey: string): Boolean;
+var
+  ExpectedPerUser, ShippedPath, PerUserPath, ShippedHash, AppVersion: string;
+  Manifest: TDictionary<string, string>;
+begin
+  Result := False;
+  if (Trim(AResolvedLayoutsDir) = '') or (Trim(AAppDataRoot) = '') or
+     (Trim(ASeedKey) = '') then
+    Exit;
+
+  // Same guard as UpdateSeededLayouts: only the per-user seeded copy is
+  // ever reset; a custom configured folder belongs to the user entirely.
+  ExpectedPerUser := TPath.Combine(IncludeTrailingPathDelimiter(Trim(AAppDataRoot)),
+    'layouts');
+  if not SameText(ExcludeTrailingPathDelimiter(AResolvedLayoutsDir),
+    ExcludeTrailingPathDelimiter(ExpectedPerUser)) then
+    Exit;
+
+  ShippedPath := TPath.Combine(ExcludeTrailingPathDelimiter(AFallbackLayoutsDir),
+    ReplaceText(ASeedKey, '/', '\'));
+  PerUserPath := TPath.Combine(AResolvedLayoutsDir, ReplaceText(ASeedKey, '/', '\'));
+  if not TFile.Exists(ShippedPath) then
+    Exit;   // nothing shipped to reset to
+
+  try
+    // The user's copy is preserved in _backup BEFORE the overwrite; without
+    // a backup a reset would destroy their edits irrecoverably.
+    if TFile.Exists(PerUserPath) then
+      EnsureBackup(PerUserPath, DefaultBackupOptions);
+    ForceDirectories(ExtractFileDir(PerUserPath));
+    TFile.Copy(ShippedPath, PerUserPath, True);
+
+    // Record the shipped hash so the next reconcile sees an unmodified file
+    // (and stops offering the reset).
+    ShippedHash := THashSHA2.GetHashStringFromFile(ShippedPath);
+    Manifest := TDictionary<string, string>.Create;
+    try
+      AppVersion := LoadSeedManifest(AResolvedLayoutsDir, Manifest);
+      Manifest.AddOrSetValue(ASeedKey, ShippedHash);
+      SaveSeedManifest(AResolvedLayoutsDir, AppVersion, Manifest);
+    finally
+      Manifest.Free;
+    end;
+    Result := True;
+  except
+    // A reset that cannot complete leaves the file untouched-or-original;
+    // report failure and let the user retry.
+    Result := False;
   end;
 end;
 

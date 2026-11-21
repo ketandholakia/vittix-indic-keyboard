@@ -65,6 +65,7 @@ type
     miSettings: TMenuItem;
     miOpenLayoutsFolder: TMenuItem;
     miReloadLayouts: TMenuItem;
+    miLayoutUpdates: TMenuItem;
     miOpenLogFolder: TMenuItem;
     miAbout: TMenuItem;
     miSep2: TMenuItem;
@@ -124,6 +125,11 @@ type
     FElevatedForeground: Boolean;
     FElevatedBalloonShownForWnd: HWND;
 
+    // Item 5a: seed keys of shipped layouts whose update was withheld
+    // because the user modified their copy. Drives the "Layout updates
+    // available (n)" tray submenu; emptied per entry as the user resets.
+    FWithheldLayoutUpdates: TStringList;
+
     // Item 3a (watchdog): periodic liveness check of the LL keyboard hook.
     // Windows silently removes hooks whose callback exceeds its timeout, so a
     // UI stall can kill system-wide typing; this timer re-installs.
@@ -162,6 +168,10 @@ type
 
     procedure BuildLayoutMenu;
     procedure BuildAppWhitelistMenu;
+    // Item 5a: (re)build the "Layout updates available" submenu from
+    // FWithheldLayoutUpdates; hides the parent item when nothing is left.
+    procedure BuildSeedUpdatesMenu;
+    procedure SeedUpdateResetClick(Sender: TObject);
     procedure UpdateLayoutHeader;
     procedure LayoutItemClick(Sender: TObject);
     // C.2: shared switch logic (menu click and the cycle hotkey both land
@@ -315,13 +325,17 @@ begin
     GAppSettings.Save;
   end;
 
-  // Item (shipped layout updates): reconcile the per-user seeded copy with
-  // the shipped layouts BEFORE the engine loads them, so fixed glyphs reach
-  // existing users. User-modified files are left untouched and reported in
-  // the log; every applied update is announced once via the startup balloon.
+  // Item (shipped layout updates) + item 5a: reconcile the per-user seeded
+  // copy with the shipped layouts BEFORE the engine loads them, so fixed
+  // glyphs reach existing users. User-modified files are left untouched,
+  // reported in the log and surfaced in the tray's "Layout updates
+  // available (n)" submenu (with a per-file "Reset to shipped" action);
+  // every applied update is announced once via the startup balloon.
+  FWithheldLayoutUpdates := TStringList.Create;
   var SeedLogLines := TStringList.Create;
   try
-    ReconcileSeededLayouts(ResolvedLayoutsPath, ApplicationVersion, SeedLogLines);
+    ReconcileSeededLayouts(ResolvedLayoutsPath, ApplicationVersion, SeedLogLines,
+      FWithheldLayoutUpdates);
     for var I := 0 to SeedLogLines.Count - 1 do
       LogInfo('Seed reconcile: ' + SeedLogLines[I]);
 
@@ -333,6 +347,12 @@ begin
       AddStartupNotice(Format('%d seeded layout file(s) were updated to the '
         + 'shipped version; files you edited were left untouched (details in the log).',
         [UpdatedCount]));
+    if FWithheldLayoutUpdates.Count > 0 then
+      AddStartupNotice(Format('Updates for %d layout file(s) you edited were '
+        + 'withheld. Use "Layout updates available (%d)" in the tray menu to '
+        + 'review them and reset to the shipped version if you prefer.',
+        [FWithheldLayoutUpdates.Count, FWithheldLayoutUpdates.Count]));
+    BuildSeedUpdatesMenu;
   finally
     SeedLogLines.Free;
   end;
@@ -711,6 +731,7 @@ begin
   FreeAndNil(FIconDisabled);
   RemoveKeyboardHook;
   FreeAndNil(FStartupNotices);
+  FreeAndNil(FWithheldLayoutUpdates);
   LogInfo('Tray form shutting down');
 end;
 
@@ -1042,6 +1063,94 @@ begin
   miAppWhitelist.Add(Item);
 
   LogInfo(Format('Allowed-apps menu built: %d item(s)', [miAppWhitelist.Count]));
+end;
+
+{ Item 5a: the "Layout updates available (n)" submenu. One entry per
+  withheld (user-modified) seeded layout; clicking it backs the user's copy
+  up into _backup and copies the shipped version over it. The parent item is
+  hidden while nothing is withheld. }
+procedure TfrmTray.BuildSeedUpdatesMenu;
+var
+  I: Integer;
+  Item: TMenuItem;
+begin
+  if not Assigned(FWithheldLayoutUpdates) then
+    Exit;
+
+  miLayoutUpdates.Clear;
+  miLayoutUpdates.Visible := FWithheldLayoutUpdates.Count > 0;
+  if FWithheldLayoutUpdates.Count = 0 then
+    Exit;
+  miLayoutUpdates.Caption := Format('Layout updates available (%d)',
+    [FWithheldLayoutUpdates.Count]);
+
+  for I := 0 to FWithheldLayoutUpdates.Count - 1 do
+  begin
+    Item := TMenuItem.Create(miLayoutUpdates);
+    // No AutoHotkeys rewrite: the caption is a file path the click handler
+    // indexes back through the tag, and menu accelerators would corrupt it.
+    Item.AutoHotkeys := maManual;
+    Item.Caption := FWithheldLayoutUpdates[I];
+    Item.Tag := I;
+    Item.OnClick := SeedUpdateResetClick;
+    miLayoutUpdates.Add(Item);
+  end;
+
+  Item := TMenuItem.Create(miLayoutUpdates);
+  Item.Caption := '-';
+  miLayoutUpdates.Add(Item);
+
+  Item := TMenuItem.Create(miLayoutUpdates);
+  Item.AutoHotkeys := maManual;
+  Item.Caption := 'Each item resets that file to the shipped version (your copy is backed up first).';
+  Item.Enabled := False;
+  miLayoutUpdates.Add(Item);
+end;
+
+procedure TfrmTray.SeedUpdateResetClick(Sender: TObject);
+var
+  Index: Integer;
+  SeedKey: string;
+begin
+  if not (Sender is TMenuItem) or not Assigned(FWithheldLayoutUpdates) then
+    Exit;
+  // Index captured at build time; the list only ever shrinks from the end of
+  // a reset, and the menu is rebuilt right after each one.
+  Index := TMenuItem(Sender).Tag;
+  if (Index < 0) or (Index >= FWithheldLayoutUpdates.Count) then
+    Exit;
+  SeedKey := FWithheldLayoutUpdates[Index];
+
+  if not ResetSeededLayoutToShipped(GAppSettings.LayoutsPath, SeedKey) then
+  begin
+    Notify('Could not reset ' + SeedKey + ' to the shipped version; see the log.');
+    Exit;
+  end;
+
+  LogInfo('Seed reset: ' + SeedKey + ' restored to the shipped version '
+    + '(previous copy kept in the _backup folder)');
+  FWithheldLayoutUpdates.Delete(Index);
+
+  // Reload so the reset file is what the engine actually uses, exactly like
+  // the tray's reload action (guard + balloon on failure).
+  try
+    ReloadLayoutsAndActivate(GAppSettings.LayoutsPath, GAppSettings.DefaultLayoutID);
+    ResetEngineState;
+    UpdateLayoutHeader;
+    InvalidateTrayMenus;
+    if Assigned(FOSK) then
+      FOSK.LoadLayout(gLayoutManager.ActiveLayout);
+  except
+    on E: Exception do
+      Notify('Reset ' + SeedKey + ' but reloading layouts failed: ' + E.Message);
+  end;
+
+  BuildSeedUpdatesMenu;
+  if FWithheldLayoutUpdates.Count = 0 then
+    Notify('Layout reset to the shipped version; no withheld updates remain.')
+  else
+    Notify(SeedKey + ' reset to the shipped version (your copy is in the '
+      + '_backup folder).');
 end;
 
 procedure TfrmTray.LaunchLayoutEditor;
