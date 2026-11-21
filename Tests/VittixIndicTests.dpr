@@ -44,6 +44,8 @@ uses
   Tests.Engine.OutputBoundary in 'Tests.Engine.OutputBoundary.pas',
   Tests.Engine.InjectionOutcome in 'Tests.Engine.InjectionOutcome.pas',
   Tests.Utils.SendInputHelper in 'Tests.Utils.SendInputHelper.pas',
+  InjectionLatch in '..\Keyboard\Utils\InjectionLatch.pas',
+  Tests.Keyboard.InjectionLatch in 'Tests.Keyboard.InjectionLatch.pas',
   Tests.Keyboard.HookPolicy in 'Tests.Keyboard.HookPolicy.pas',
   Tests.Keyboard.ControlKeyOrdering in 'Tests.Keyboard.ControlKeyOrdering.pas',
   Tests.Keyboard.OSKInput in 'Tests.Keyboard.OSKInput.pas',

@@ -22,6 +22,7 @@ uses
   LayoutsPathResolver in '..\Shared\LayoutsPathResolver.pas',
   FontReminder in 'UI\FontReminder.pas',
   SendInputHelper in 'Utils\SendInputHelper.pas',
+  InjectionLatch in 'Utils\InjectionLatch.pas',
   WinStartup in 'Utils\WinStartup.pas',
   Logger in 'Utils\Logger.pas',
   frmOnScreenKeyboard in 'Forms\frmOnScreenKeyboard.pas' {frmOnScreenKeyboard},

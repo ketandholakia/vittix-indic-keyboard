@@ -35,7 +35,16 @@ uses
 
   frmOnScreenKeyboard,
   SendInputHelper,
+  InjectionLatch,
   System.ImageList;
+
+const
+  // Item 3: carries the marshalled injection-latch state from the LL hook
+  // callback context (Boolean store + PostMessage only) to the message
+  // handler, where logging/balloon/icon work is safe. wParam: 1 = healthy,
+  // 0 = latch tripped. Lives here (interface) because the message-method
+  // directive below must see it.
+  WM_APP_INJECTION_STATUS = WM_APP + 1;
 
 type
   TfrmTray = class(TForm)
@@ -91,9 +100,16 @@ type
     // Item (injection latch): True while the SendInput-failure latch is
     // tripped (e.g. the user typed into an elevated app). Drives the alternate
     // tray icon state (blocked shows the "off" frame while the engine stays
-    // enabled) and a hint suffix. The balloon itself comes from the
-    // injection-status callback, which fires once per latch trip.
+    // enabled) and a hint suffix. Updated ONLY in the WM_APP_INJECTION_STATUS
+    // message handler (UI thread); the balloon itself fires there once per
+    // latch trip.
     FInjectionBlocked: Boolean;
+
+    // Item 3: marshals injection-latch transitions off the LL keyboard hook
+    // callback. SendInputHelper invokes the status callback synchronously
+    // inside the hook, so the callback path must only record state and
+    // PostMessage - this class IS that contract (see InjectionLatch.pas).
+    FLatchMarshaller: TInjectionLatchMarshaller;
 
     // Item 3a (watchdog): periodic liveness check of the LL keyboard hook.
     // Windows silently removes hooks whose callback exceeds its timeout, so a
@@ -112,9 +128,6 @@ type
 
     procedure HookWatchdogTick(Sender: TObject);
     function HandleRawKey(const AChar: string): TInjectionOutcome;
-    // Item (injection latch): SendInputHelper's status callback. Fires on
-    // transitions only, so the balloon is rate-limited to once per latch trip.
-    procedure TrayInjectionStatusChanged(AHealthy: Boolean);
     function TrayHint: string;
     procedure AddAllowedApplication;
     procedure AddStartupNotice(const Msg: string);
@@ -148,6 +161,9 @@ type
     procedure ToggleAppWhitelistItem(Sender: TObject);
   protected
     procedure WMHotKey(var Msg: TWMHotKey); message WM_HOTKEY;
+    // Item 3: posted by the latch marshaller from inside the LL keyboard
+    // hook callback; only the message handler does real work.
+    procedure WMAppInjectionStatus(var Msg: TMessage); message WM_APP_INJECTION_STATUS;
     // Item 1: Raw Input delivery (RIDEV_INPUTSINK keeps WM_INPUT coming even
     // while the tray window is not foreground). All decoding stays inside
     // KeyboardHook; the tray only forwards the handle.
@@ -306,10 +322,19 @@ begin
     [ApplicationVersion, GAppSettings.LayoutsPath, FLogDir]));
 
   // 🔴 REQUIRED: keyboard pipeline
-  // Item (injection latch): the tray reacts to the SendInput status so a UIPI
-  // block is announced once and the icon reflects the blocked state until the
-  // latch re-arms (foreground change, toggle, layout switch, settings apply).
-  SetInjectionStatusCallback(TrayInjectionStatusChanged);
+  // Item (injection latch) + item 3: the tray reacts to the SendInput status
+  // so a failed injection is announced once and the icon reflects the blocked
+  // state until the latch re-arms (foreground change, toggle, layout switch,
+  // settings apply). The callback fires synchronously INSIDE the LL keyboard
+  // hook callback, so the marshaller only records the state and PostMessages
+  // WM_APP_INJECTION_STATUS; the logging/balloon/icon work happens in the
+  // message handler.
+  FLatchMarshaller := TInjectionLatchMarshaller.Create(
+    procedure(AHealthy: Boolean)
+    begin
+      PostMessage(Handle, WM_APP_INJECTION_STATUS, UINT(Ord(AHealthy)), 0);
+    end);
+  SetInjectionStatusCallback(FLatchMarshaller.StatusChanged);
   SetKeyHandler(HandleRawKey);
   SetTargetProcessName(GAppSettings.TargetProcessName);
   SetAllowedProcessNames(GAppSettings.AllowedProcessesText);
@@ -564,26 +589,30 @@ begin
 end;
 
 
-procedure TfrmTray.TrayInjectionStatusChanged(AHealthy: Boolean);
+{ Item 3: the marshalled latch state arrives here via PostMessage, on the
+  normal message loop. ALL the work that must not run inside the LL keyboard
+  hook callback happens in this handler: file logging, the balloon and the
+  tray-icon update (a cross-process Shell_NotifyIcon round-trip). The
+  transition guard keeps the once-per-episode balloon even if posts were
+  ever duplicated. }
+procedure TfrmTray.WMAppInjectionStatus(var Msg: TMessage);
 begin
-  if AHealthy then
+  if Msg.WParam = 0 then
   begin
     if FInjectionBlocked then
-    begin
-      FInjectionBlocked := False;
-      LogInfo('Injection latch re-armed; typing resumes');
-      UpdateTrayIcon;
-    end;
-    Exit;
+      Exit;   // same episode: one balloon, one icon update
+    FInjectionBlocked := True;
+    LogError('Injection latch tripped; keys pass through unchanged');
+    Notify('Typing is blocked in this app, probably because it is running as '
+      + 'administrator. Keys pass through unchanged.');
+    UpdateTrayIcon;
+  end
+  else if FInjectionBlocked then
+  begin
+    FInjectionBlocked := False;
+    LogInfo('Injection latch re-armed; typing resumes');
+    UpdateTrayIcon;
   end;
-
-  // Latch trip: exactly one balloon per episode (the callback fires only on
-  // the healthy->unhealthy transition, never per failing keystroke).
-  FInjectionBlocked := True;
-  LogError('Injection latch tripped; keys pass through unchanged');
-  Notify('Typing is blocked in this app, probably because it is running as '
-    + 'administrator. Keys pass through unchanged.');
-  UpdateTrayIcon;
 end;
 
 procedure TfrmTray.FormDestroy(Sender: TObject);
@@ -592,6 +621,7 @@ begin
   WTSUnRegisterSessionNotification(Handle);
   FreeAndNil(FHookWatchdog);
   SetInjectionStatusCallback(nil);
+  FreeAndNil(FLatchMarshaller);
   UnregisterConfiguredHotkeys;
   FreeAndNil(FOSK);
   FreeAndNil(FIconEnabled);
