@@ -70,6 +70,10 @@ type
     procedure MouseRightAndMiddleButtons_ClearPending;
     [Test]
     procedure MouseClick_DoesNotReArmInjectionLatch;
+    [Test]
+    procedure RawMouseButtonDownFlags_ClearPending;
+    [Test]
+    procedure RawMouseMoveWheelAndButtonUp_DoNotClearPending;
   end;
 
 implementation
@@ -398,9 +402,11 @@ end;
 // --------------------------------------------------------------
 // Item (mouse click reset): a click may move the caret into another field
 // WITHOUT a foreground change, so the pending prebase/reph and the
-// emitted-length stack must be cleared on button-down. The LL mouse proc
-// never consumes mouse input; only the message-set decision and the engine
-// effect are testable here (no real hook installed).
+// emitted-length stack must be cleared on button-down. Since item 2 the
+// production adapter is Raw Input (HandleRawMouseInput maps WM_INPUT's
+// usButtonFlags onto the same policy); nothing consumes or rewrites mouse
+// input, so only the message-set decision and the engine effect are
+// testable here (no real hook, no real raw registration).
 // --------------------------------------------------------------
 
 procedure TPassThroughResetTests.MouseLeftButton_Click_ClearsPendingAndStack;
@@ -468,6 +474,51 @@ begin
   finally
     SetSendInputHook(FakeSendInput);
   end;
+end;
+
+// Item 2: the Raw Input mouse adapter. usButtonFlags values mirror WinUser.h
+// (RI_MOUSE_LEFT_BUTTON_DOWN $0001, RIGHT $0004, MIDDLE $0010, moves/wheel/
+// button-ups carry none of these bits); the adapter must map exactly the
+// button-downs onto the click-reset policy and ignore everything else.
+procedure TPassThroughResetTests.RawMouseButtonDownFlags_ClearPending;
+const
+  RI_MOUSE_LEFT_BUTTON_DOWN = $0001;
+  RI_MOUSE_RIGHT_BUTTON_DOWN = $0004;
+  RI_MOUSE_MIDDLE_BUTTON_DOWN = $0010;
+begin
+  GFakeVKChar := 'i';
+  Assert.IsTrue(HandleKeyEvent(MakeKey($49, True)), 'the prebase key is consumed');
+
+  HandleRawMouseInput(RI_MOUSE_LEFT_BUTTON_DOWN);
+  Assert.AreEqual('', gEngineState.PendingPrebase, 'left button down resets');
+
+  Assert.IsTrue(HandleKeyEvent(MakeKey($49, True)));
+  HandleRawMouseInput(RI_MOUSE_RIGHT_BUTTON_DOWN);
+  Assert.AreEqual('', gEngineState.PendingPrebase, 'right button down resets');
+
+  Assert.IsTrue(HandleKeyEvent(MakeKey($49, True)));
+  HandleRawMouseInput(RI_MOUSE_MIDDLE_BUTTON_DOWN);
+  Assert.AreEqual('', gEngineState.PendingPrebase, 'middle button down resets');
+end;
+
+procedure TPassThroughResetTests.RawMouseMoveWheelAndButtonUp_DoNotClearPending;
+const
+  RI_MOUSE_LEFT_BUTTON_UP = $0002;
+  RI_MOUSE_BUTTON_4_DOWN = $0040;   // X-button: not a mapped reset trigger
+  RI_MOUSE_WHEEL = $0400;
+begin
+  GFakeVKChar := 'i';
+  Assert.IsTrue(HandleKeyEvent(MakeKey($49, True)), 'the prebase key is consumed');
+
+  // A pure move carries no button flags at all; wheel, button-ups and
+  // X-buttons are not caret jumps either.
+  HandleRawMouseInput(0);
+  HandleRawMouseInput(RI_MOUSE_LEFT_BUTTON_UP);
+  HandleRawMouseInput(RI_MOUSE_WHEEL);
+  HandleRawMouseInput(RI_MOUSE_BUTTON_4_DOWN or RI_MOUSE_WHEEL);
+
+  Assert.AreEqual('I', gEngineState.PendingPrebase,
+    'moves, wheel, button-ups and X-buttons must leave the pending state intact');
 end;
 
 initialization

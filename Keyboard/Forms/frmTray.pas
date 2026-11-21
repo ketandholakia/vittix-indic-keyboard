@@ -394,15 +394,18 @@ begin
 
   RegisterConfiguredHotkeys;
 
-  // Item 1: Raw Input keyboard events are the watchdog's physical-keystroke
-  // signal. GetLastInputInfo counted MOUSE input too, so mouse-only sessions
-  // looked like a dead hook and the watchdog thrashed re-installs; the raw
-  // KEYBOARD tick cannot move without a key. Registration failure is logged
-  // and leaves the tick at 0: the staleness rule can never fire, so the
-  // watchdog degrades to the handle-missing check instead of guessing.
+  // Item 1 + item 2: Raw Input is registered for the tray window. Keyboard
+  // events are the watchdog's physical-keystroke signal (GetLastInputInfo
+  // counted MOUSE input too, so mouse-only sessions looked like a dead hook
+  // and the watchdog thrashed re-installs); mouse button events drive the
+  // click reset, replacing WH_MOUSE_LL (whose per-move round-trip through
+  // this process froze the pointer on any UI stall). Registration failure is
+  // logged and leaves the raw tick at 0: the staleness rule can never fire,
+  // so the watchdog degrades to the handle-missing check, and the click
+  // reset is simply absent - never thrashing restarts.
   if not RegisterRawInputSinks(Handle) then
-    LogError('Raw Input keyboard registration failed; the watchdog falls '
-      + 'back to handle checks only');
+    LogError('Raw Input registration failed; the watchdog falls back to '
+      + 'handle checks only and the mouse click reset is disabled');
   FLastForcedRestartTick := GetTickCount;   // item 1: 60 s startup grace
 
   // Item 3a (watchdog): every 30 s verify the LL hook is still installed AND
@@ -451,11 +454,11 @@ begin
   EnsureKeyboardHookInstalled('watchdog: stale heartbeat, input missed', True);
 end;
 
-{ Item 1: Raw Input delivery. RIDEV_INPUTSINK keeps WM_INPUT arriving while
-  the tray window is not foreground, so this is the watchdog's
-  physical-keystroke signal (and, from item 2 on, the mouse click reset).
-  The work stays in KeyboardHook.DispatchRawInput so the Win32 interop has
-  one home; this handler must stay trivial. }
+{ Item 1 + item 2: Raw Input delivery. RIDEV_INPUTSINK keeps WM_INPUT
+  arriving while the tray window is not foreground, so this carries the
+  watchdog's physical-keystroke signal (keyboard) and the mouse click reset
+  (button-down). The work stays in KeyboardHook.DispatchRawInput so the
+  Win32 interop has one home; this handler must stay trivial. }
 procedure TfrmTray.WMInput(var Msg: TMessage);
 begin
   inherited;

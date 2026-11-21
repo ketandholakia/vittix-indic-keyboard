@@ -24,6 +24,13 @@ thread's message loop**. Today `InstallKeyboardHook` runs in
   `KeyboardHook` policy globals) is touched from exactly one thread, so
   there is no synchronization anywhere — and none is needed today.
 
+Update (raw-input migration): `WH_MOUSE_LL` no longer exists — the mouse
+click reset and the watchdog's liveness signal ride Raw Input
+(`RIDEV_INPUTSINK` on the tray window, delivered as `WM_INPUT` on the same
+message loop). The keyboard LL hook (plus the out-of-context WinEvent
+foreground subscription) is therefore the **only hook left**, which shrinks
+what stage b has to move.
+
 Stage a reduced the *consequence* of that architecture (auto re-install,
 session/power restarts). Stage b removes the *cause* (UI stalls reaching the
 hook at all).

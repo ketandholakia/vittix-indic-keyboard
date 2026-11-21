@@ -701,7 +701,8 @@ begin
   LifecycleInstallFails := False;
   Deps := Default(THookLifecycleDependencies);
   Deps.InstallKeyboard := FakeInstallKeyboardHook;
-  Deps.InstallMouse := FakeInstallAuxiliaryHook;
+  // Item 2: InstallMouse is gone with the WH_MOUSE_LL hook; Raw Input mouse
+  // buttons need no lifecycle seam (no hook, no removal).
   Deps.InstallForeground := FakeInstallAuxiliaryHook;
   Deps.RemoveInput := FakeRemoveInputHook;
   Deps.RemoveForeground := FakeRemoveForegroundHook;
@@ -717,7 +718,8 @@ begin
     Assert.AreEqual(1, LifecycleInstalls, 'healthy handle is left alone');
     Assert.IsTrue(EnsureKeyboardHookInstalled('stale', True));
     Assert.AreEqual(2, LifecycleInstalls, 'stale nonzero handle must be replaced');
-    Assert.AreEqual(2, LifecycleInputRemovals, 'both input hooks must be released');
+    Assert.AreEqual(1, LifecycleInputRemovals,
+      'the keyboard hook (the only input hook left, item 2) must be released');
     Assert.AreEqual(1, LifecycleForegroundRemovals, 'old foreground subscription must be released');
   finally
     RemoveKeyboardHook;

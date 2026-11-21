@@ -26,18 +26,6 @@ type
   end;
   PKBDLLHookStruct = ^TKBDLLHookStruct;
 
-  // Item (mouse click reset): the RTL does not declare MSLLHOOKSTRUCT either
-  // (same gap as KBDLLHOOKSTRUCT above); the layout matches the Win32 record.
-  // Only the message code is actually used by the policy.
-  TMouseLLHookStruct = record
-    pt: TPoint;
-    mouseData: DWORD;
-    flags: DWORD;
-    time: DWORD;
-    dwExtraInfo: ULONG_PTR;
-  end;
-  PMouseLLHookStruct = ^TMouseLLHookStruct;
-
   TOnKeyChar = function(const AChar: string): TInjectionOutcome of object;
 
   // M2.2: hook-policy dependencies. Every field is a narrow replaceable seam;
@@ -76,8 +64,10 @@ type
   // Narrow OS boundary for lifecycle tests; nil fields use the Windows API.
   TInstallHook = function: THandle;
   TRemoveHook = procedure(AHandle: THandle);
+  // Item 2: InstallMouse is gone with the WH_MOUSE_LL hook (Raw Input mouse
+  // buttons replaced it); RemoveInput still releases the keyboard hook.
   THookLifecycleDependencies = record
-    InstallKeyboard, InstallMouse, InstallForeground: TInstallHook;
+    InstallKeyboard, InstallForeground: TInstallHook;
     RemoveInput, RemoveForeground: TRemoveHook;
   end;
 
@@ -122,9 +112,18 @@ procedure HandleForegroundChanged;
 // Item (mouse click reset): a button click may reposition the caret into
 // another field WITHOUT changing the foreground window, so the foreground
 // sink never fires and a pending prebase/reph would be committed into the
-// clicked position. The WH_MOUSE_LL callback delegates here for button-down
-// messages; exposed so tests can pin which messages reset and which do not.
+// clicked position. Exposed so tests can pin which messages reset and which
+// do not; the production caller since item 2 is HandleRawMouseInput (the
+// WM_INPUT Raw Input mouse path), which maps RI_MOUSE_* button flags onto
+// these messages.
 procedure HandleMouseClickReset(AWParam: WPARAM);
+
+// Item 2: the Raw Input mouse adapter. AButtonFlags is RAWMOUSE's
+// usButtonFlags word; button DOWNS map onto the click-reset policy above,
+// everything else (moves, ups, wheel) is ignored. Allocation-free; called
+// from the tray's WM_INPUT handler on the normal message loop, never inside
+// an LL callback.
+procedure HandleRawMouseInput(AButtonFlags: WORD);
 
 // Item 8a (key-up symmetry): the VIRTUAL KEYS whose key-down this hook
 // consumed. Their key-up must be consumed too (pass-through key-ups stay
@@ -241,10 +240,6 @@ implementation
 
 var
   KBHook: HHOOK = 0;
-  // Item (mouse click reset): installed and removed together with the
-  // keyboard hook; a click may move the caret into another field without a
-  // foreground change, and the pending matra must not follow it.
-  MouseHook: HHOOK = 0;
   ForegroundEventHook: THandle = 0;
   // Item 3a: GetTickCount of the most recent LL hook callback, the watchdog's
   // liveness heartbeat.
@@ -1159,6 +1154,10 @@ const
   RID_INPUT = $10000000;
   RIM_TYPEMOUSE = 0;
   RIM_TYPEKEYBOARD = 1;
+  // RAWMOUSE.usButtonFlags values (WinUser.h); only the downs matter here.
+  RI_MOUSE_LEFT_BUTTON_DOWN = $0001;
+  RI_MOUSE_RIGHT_BUTTON_DOWN = $0004;
+  RI_MOUSE_MIDDLE_BUTTON_DOWN = $0010;
 
 function RegisterRawInputDevices(pRawInputDevices: Pointer;
   uiNumberDevices: UINT; cbSize: UINT): BOOL; stdcall;
@@ -1167,32 +1166,40 @@ function GetRawInputData(hRawInput: THandle; uiCommand: UINT; pData: Pointer;
   var pcbSize: UINT; cbSizeHeader: UINT): UINT; stdcall;
   external user32 name 'GetRawInputData';
 
-{ Item 1: register the tray window for Raw Input KEYBOARD events with
-  RIDEV_INPUTSINK: WM_INPUT arrives even while the window is not foreground,
-  giving the watchdog a physical-keystroke signal that - unlike the retired
-  GetLastInputInfo probe - ignores mouse activity. Called once from the tray
-  at startup; on failure the raw tick stays 0 and the staleness rule can
-  never fire (handle-missing checks remain), never thrashing restarts. }
+{ Item 1 + item 2: register the tray window for Raw Input KEYBOARD and MOUSE
+  events with RIDEV_INPUTSINK: WM_INPUT arrives even while the window is not
+  foreground. The keyboard feed is the watchdog's physical-keystroke signal
+  (unlike the retired GetLastInputInfo probe it ignores mouse activity); the
+  mouse feed replaced WH_MOUSE_LL, so mouse moves no longer round-trip
+  through this process and a UI stall can no longer freeze the pointer.
+  Called once from the tray at startup; on failure the raw tick stays 0 (the
+  staleness rule can never fire, handle-missing checks remain) and the click
+  reset is simply absent - never thrashing restarts. }
 function RegisterRawInputSinks(ATargetWnd: HWND): Boolean;
 var
-  Devices: array[0..0] of TRawInputDevice;
+  Devices: array[0..1] of TRawInputDevice;
 begin
   ZeroMemory(@Devices, SizeOf(Devices));
   Devices[0].usUsagePage := 1;   // generic desktop
   Devices[0].usUsage := 6;       // keyboard
   Devices[0].dwFlags := RIDEV_INPUTSINK;
   Devices[0].hwndTarget := ATargetWnd;
+  Devices[1].usUsagePage := 1;   // generic desktop
+  Devices[1].usUsage := 2;       // mouse
+  Devices[1].dwFlags := RIDEV_INPUTSINK;
+  Devices[1].hwndTarget := ATargetWnd;
   Result := RegisterRawInputDevices(@Devices[0], Length(Devices),
     SizeOf(TRawInputDevice));
 end;
 
-{ Item 1: the WM_INPUT body, invoked by the tray on its normal message loop -
-  never inside an LL callback. Keyboard events refresh the physical-keystroke
-  tick. "Ignore events flagged as injected where the data allows":
-  RAWKEYBOARD.Flags has no injected bit (only MAKE/BREAK/E0/E1 per the Win32
-  docs), but our own SendInput output is recognizable exactly by its
-  dwExtraInfo tag, which Raw Input carries through as ExtraInformation - so
-  it is excluded and our injected text never refreshes the "physical key"
+{ Item 1 + item 2: the WM_INPUT body, invoked by the tray on its normal
+  message loop - never inside an LL callback. Keyboard events refresh the
+  physical-keystroke tick; mouse events drive the click reset. Keyboard
+  injected-filter note: "ignore events flagged as injected where the data
+  allows" - RAWKEYBOARD.Flags has no injected bit (only MAKE/BREAK/E0/E1 per
+  the Win32 docs), but our own SendInput output is recognizable exactly by
+  its dwExtraInfo tag, which Raw Input carries through as ExtraInformation -
+  so it is excluded and our injected text never refreshes the "physical key"
   signal. Foreign injected events cannot be told apart and count as input,
   which errs toward (conservative) detection. }
 procedure DispatchRawInput(AHRawInput: THandle);
@@ -1205,8 +1212,13 @@ begin
     SizeOf(TRawInputHeader)) = UINT($FFFFFFFF) then
     Exit;   // query failed: this event proves nothing, fail-open
   if Raw.Header.dwType = RIM_TYPEKEYBOARD then
+  begin
     if Raw.Keyboard.ExtraInformation <> ULONG(VITTIX_SENDINPUT_TAG) then
       NoteRawKeyboardInput(GetTickCount);
+  end
+  else if Raw.Header.dwType = RIM_TYPEMOUSE then
+    // usButtonFlags is the low word of the ulButtons union (see TRawMouse).
+    HandleRawMouseInput(PWORD(@Raw.Mouse.ulButtons)^);
 end;
 
 { --------------------------------------------------
@@ -1360,18 +1372,20 @@ begin
   end;
 end;
 
-// WH_MOUSE_LL adapter: same thin shape as the keyboard one. Passes every
-// event on to the next hook — the reset only clears engine state, it never
-// consumes mouse input.
-function LowLevelMouseProc(
-  nCode: Integer;
-  wParam: WPARAM;
-  lParam: LPARAM
-): LRESULT; stdcall;
+{ Item 2: the Raw Input mouse adapter, replacing the retired WH_MOUSE_LL
+  hook. Every mouse MOVE no longer round-trips through this process (a UI
+  stall used to freeze the system pointer); Raw Input delivers only the
+  events we registered for, on our own message loop. Button-down flags map
+  onto the click-reset policy; moves, ups and wheel carry no caret action
+  and are ignored. Never consumes or rewrites mouse input. }
+procedure HandleRawMouseInput(AButtonFlags: WORD);
 begin
-  if nCode = HC_ACTION then
-    HandleMouseClickReset(wParam);
-  Result := CallNextHookEx(MouseHook, nCode, wParam, lParam);
+  if (AButtonFlags and RI_MOUSE_LEFT_BUTTON_DOWN) <> 0 then
+    HandleMouseClickReset(WM_LBUTTONDOWN)
+  else if (AButtonFlags and RI_MOUSE_RIGHT_BUTTON_DOWN) <> 0 then
+    HandleMouseClickReset(WM_RBUTTONDOWN)
+  else if (AButtonFlags and RI_MOUSE_MIDDLE_BUTTON_DOWN) <> 0 then
+    HandleMouseClickReset(WM_MBUTTONDOWN);
 end;
 
 // WinEvent callback. Both hooks are installed on the main thread, so this
@@ -1440,25 +1454,9 @@ begin
   if ForegroundEventHook = 0 then
     LogError('Foreground event hook installation failed');
 
-  // Item (mouse click reset): button clicks clear pending engine state even
-  // when the foreground window does not change. Installed and removed with
-  // the keyboard hook; failure is logged, not fatal — the reset is a stale-
-  // state guard, not a safety requirement. Guarded so a watchdog restart
-  // (which only re-installs the keyboard hook) cannot double-install.
-  if MouseHook = 0 then
-  begin
-    if Assigned(Lifecycle.InstallMouse) then
-      MouseHook := Lifecycle.InstallMouse()
-    else
-      MouseHook := SetWindowsHookEx(
-        WH_MOUSE_LL,
-        @LowLevelMouseProc,
-        HInstance,
-        0
-      );
-    if MouseHook = 0 then
-      LogError('Mouse click hook installation failed');
-  end;
+  // Item 2: no WH_MOUSE_LL anymore. The mouse click reset rides the same
+  // Raw Input registration as the watchdog's keyboard liveness (see
+  // RegisterRawInputSinks); there is nothing extra to install here.
 end;
 
 procedure RemoveKeyboardHook;
@@ -1472,15 +1470,6 @@ begin
     else
       UnhookWinEvent(ForegroundEventHook);
     ForegroundEventHook := 0;
-  end;
-
-  if MouseHook <> 0 then
-  begin
-    if Assigned(Lifecycle.RemoveInput) then
-      Lifecycle.RemoveInput(MouseHook)
-    else
-      UnhookWindowsHookEx(MouseHook);
-    MouseHook := 0;
   end;
 
   if KBHook <> 0 then

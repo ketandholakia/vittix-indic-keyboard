@@ -45,17 +45,34 @@ Guards: the per-foreground-window re-arm and the one-time balloon.
 
 ## Watchdog (hook re-install)
 
-Guards: silent LL-hook removal recovery.
+Guards: silent LL-hook removal recovery (raw-input liveness rule).
 
 1. Type normally and check the log has no watchdog lines.
 2. Leave the machine idle >2 minutes with occasional mouse movement (no
-   typing), then type. Expected: typing works; at most one "watchdog"
-   re-install line in the log (a mouse-only idle window may legitimately
-   trigger one).
+   typing), then type. Expected: typing works and the log has NO watchdog
+   lines — mouse-only use no longer looks like a dead hook (the liveness
+   signal is Raw Input keyboard events, not GetLastInputInfo).
 3. Lock the workstation (Win+L), unlock, type immediately. Expected:
    translation works; log shows a "Keyboard hook restart requested" line.
-4. Sleep/resume the machine, type immediately. Expected: translation works;
+4. Sleep/resume the machine, type immediately. Expected: typing works;
    log shows the restart line.
+5. Unplug/replug a USB keyboard or switch it via a KVM, then type. Expected:
+   Raw Input still reports the new device's keys (WM_INPUT per-device
+   registration covers new devices); the watchdog does not fire.
+
+## Mouse click reset (Raw Input)
+
+Guards: pending matra cancellation on clicks (item: WH_MOUSE_LL replaced by
+Raw Input mouse buttons — mouse moves no longer round-trip through the app).
+
+1. With a pending prebase, click into another field. Expected: the pending
+   matra is cancelled (no stale glyph at the clicked position), exactly as
+   with the old mouse hook.
+2. Move the mouse inside a field, use the wheel, middle-click-drag. Expected:
+   pending state survives (only left/right/middle button-downs reset).
+3. Open Task Manager (or any elevated app) and use the mouse heavily, then
+   check the log. Expected: no performance artifacts; while the elevated app
+   is focused no watchdog restarts happen (elevated-foreground guard).
 
 ## Layout loading
 
