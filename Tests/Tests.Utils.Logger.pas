@@ -14,7 +14,11 @@ type
   [Category('Logger')]
   TLoggerTests = class
   private
-    FLogFiles: TArray<string>;
+    // Item 5c: every log file this fixture creates lives in a per-run temp
+    // directory under GetTempPath, removed wholesale in TearDown. The old
+    // fallback to the current directory leaked vittix_logger_test_*.log
+    // files into whatever directory ran the suite (often the repo root).
+    FRunTempDir: string;
     function GetTestLogFile: string;
   public
     [Setup]
@@ -42,28 +46,31 @@ type
 
     [Test]
     procedure LogLevels_AllWork;
+
+    [Test]
+    procedure TestLogFiles_NeverWrittenToTheWorkingDirectory;
   end;
 
 implementation
 
 function TLoggerTests.GetTestLogFile: string;
-var
-  TempDir: string;
 begin
-  TempDir := TPath.GetTempPath;
-  // The console test host can report an empty Delphi temp path even when its
-  // parent process has TEMP/TMP set.  A known existing working directory keeps
-  // each test's file absolute and gives Logger a non-empty parent directory.
-  if TempDir = '' then
-    TempDir := TDirectory.GetCurrentDirectory;
-  Result := TPath.Combine(TempDir, 'vittix_logger_test_' + TPath.GetRandomFileName + '.log');
-  SetLength(FLogFiles, Length(FLogFiles) + 1);
-  FLogFiles[High(FLogFiles)] := Result;
+  Result := TPath.Combine(FRunTempDir,
+    'vittix_logger_test_' + TPath.GetRandomFileName + '.log');
 end;
 
 procedure TLoggerTests.Setup;
 begin
-  // Reset logger state for each test
+  // Reset logger state for each test. The sandbox is always under
+  // GetTempPath (which the Win32 API guarantees to resolve even without
+  // TMP/TEMP); if it cannot be created the setup FAILS loudly rather than
+  // falling back to writing into the working directory.
+  FRunTempDir := TPath.Combine(TPath.GetTempPath,
+    'vittix_logger_tests_' + TGUID.NewGuid.ToString);
+  ForceDirectories(FRunTempDir);
+  if not TDirectory.Exists(FRunTempDir) then
+    raise Exception.Create('Logger test sandbox could not be created: ' + FRunTempDir);
+
   EnableLogger(True);
   InitLogger('');
 end;
@@ -71,22 +78,25 @@ end;
 procedure TLoggerTests.TearDown;
 var
   DefaultLogFile: string;
-  LogFile: string;
 begin
   CloseLogger;
 
-  // Clean up default log file if it was created
-  DefaultLogFile := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'logs\vittix-keyboard.log');
+  // The lazy-init test may create the default log next to the test
+  // executable (never the working directory); remove it too.
+  DefaultLogFile := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)),
+    'logs\vittix-keyboard.log');
   if TFile.Exists(DefaultLogFile) then
     TFile.Delete(DefaultLogFile);
 
-  // Clean up dynamically created test log files
-  for LogFile in FLogFiles do
-  begin
-    if TFile.Exists(LogFile) then
-      TFile.Delete(LogFile);
-  end;
-  SetLength(FLogFiles, 0);
+  // Everything else this fixture wrote lives in the sandbox.
+  if FRunTempDir <> '' then
+    try
+      if TDirectory.Exists(FRunTempDir) then
+        TDirectory.Delete(FRunTempDir, True);
+    except
+      // Best-effort cleanup; the directory is under GetTempPath.
+    end;
+  FRunTempDir := '';
 end;
 
 procedure TLoggerTests.LogBeforeInitLogger_WritesToDefaultFile;
@@ -250,6 +260,31 @@ begin
   Assert.IsTrue(Content.Contains('[INFO]'), 'Should contain INFO');
   Assert.IsTrue(Content.Contains('[WARN]'), 'Should contain WARN');
   Assert.IsTrue(Content.Contains('[ERROR]'), 'Should contain ERROR');
+end;
+
+// Item 5c: the regression pin for this fixture's old behavior - test log
+// files used to land in the CURRENT directory whenever the host had an odd
+// temp path. The file must now always be under GetTempPath, and the same
+// file name must not exist in the working directory.
+procedure TLoggerTests.TestLogFiles_NeverWrittenToTheWorkingDirectory;
+var
+  LogFile, FullLogFile, FullTemp, WorkingDirCopy: string;
+begin
+  LogFile := GetTestLogFile;
+  InitLogger(LogFile);
+  LogInfo('temp-dir placement check');
+  CloseLogger;
+
+  FullLogFile := TPath.GetFullPath(LogFile);
+  FullTemp := TPath.GetFullPath(TPath.GetTempPath);
+  Assert.IsTrue(TPath.IsPathRooted(LogFile), 'the path must be absolute');
+  Assert.IsTrue(SameText(Copy(FullLogFile, 1, Length(FullTemp)), FullTemp),
+    'the log file must live under GetTempPath: ' + FullLogFile);
+
+  WorkingDirCopy := TPath.Combine(TDirectory.GetCurrentDirectory,
+    ExtractFileName(LogFile));
+  Assert.IsFalse(TFile.Exists(WorkingDirCopy),
+    'no test log file may be created in the working directory');
 end;
 
 initialization

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Logger tests (item 5c) now write into a per-run temp directory under `TPath.GetTempPath` (created in Setup, removed recursively in TearDown) instead of dropping `vittix_logger_test_*.log` files into the working directory whenever the host reported an unusual temp path; a new regression test pins the placement.
+
 - Two loaded layouts sharing a `layout_id` now surface in the load-errors balloon (item 5b): the discarded file is added to `LoadErrors` as `<file>: duplicate layout_id "<id>"; <winner> is used instead`, next to the existing log line, so the startup/reload balloon tells the user which file won and which never loaded instead of silently dropping it.
 
 - Withheld shipped-layout updates are now surfaced in the tray (item 5a): a "Layout updates available (n)" menu lists every user-modified seeded layout whose shipped update was withheld, each with a "reset to shipped" action that backs the user's copy up into `_backup` first and then copies the shipped version over it (the seed manifest records the shipped hash, so the next reconcile treats the file as unmodified again; layouts reload immediately after a reset). Orphans — per-user manifest files whose shipped counterpart no longer exists — are detected and logged, never deleted.
