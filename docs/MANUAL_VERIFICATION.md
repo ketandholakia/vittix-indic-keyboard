@@ -120,9 +120,13 @@ the installer, including the uninstall cleanup changes. Whitespace check passed.
 The test runs used a workspace-local TEMP/TMP because the agent sandbox denied
 the default temporary directory. Signing was not configured.
 
+Sandbox follow-up: the guest-administrator installation smoke pass completed
+22/22 checks; see [the dated results](SANDBOX_INSTALL_TEST_2026-11-22.md) for
+the tested artifact, passed scenarios, and remaining limits.
+
 Manual status: NOT COMPLETED. Physical keyboard timing, elevated target typing,
 lock/unlock, sleep/resume, USB reconnect, and clean-account installation scenarios
-have not been exercised by this verification. Do not treat compilation as proof
+have not all been exercised by this verification. Do not treat compilation as proof
 that these checks passed.
 
 Additional installation checks to record before publishing:
