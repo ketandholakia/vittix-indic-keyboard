@@ -124,10 +124,16 @@ Sandbox follow-up: the guest-administrator installation smoke pass completed
 22/22 checks; see [the dated results](SANDBOX_INSTALL_TEST_2026-11-22.md) for
 the tested artifact, passed scenarios, and remaining limits.
 
-Manual status: NOT COMPLETED. Physical keyboard timing, elevated target typing,
-lock/unlock, sleep/resume, USB reconnect, and clean-account installation scenarios
-have not all been exercised by this verification. Do not treat compilation as proof
-that these checks passed.
+Manual status: PARTIALLY CONFIRMED. The user reported successful installation
+and typing on another physical PC, then confirmed settings/layout edits survive
+restart, Windows startup works, elevated-app typing works, and uninstall cleanup
+passes. These are user-reported results, not agent-observed test runs. The PC's
+Windows version, account type, target applications, and exact installer hash
+were not supplied.
+
+The confirmation does not separately establish UAC cancellation, lock/unlock,
+sleep/resume, USB reconnect, older-version upgrades, or other-user profile cleanup.
+Those checks remain unconfirmed; the full checklist is not yet signed off.
 
 Additional installation checks to record before publishing:
 

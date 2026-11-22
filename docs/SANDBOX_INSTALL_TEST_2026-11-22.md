@@ -40,6 +40,12 @@ Application liveness checks do not establish visual correctness or typing.
 
 ## Outstanding checks
 
+Subsequent physical-PC follow-up: the user reported installation and typing
+working on another PC and confirmed settings/layout persistence after restart,
+Windows startup, elevated-app typing, and uninstall cleanup. See
+`MANUAL_VERIFICATION.md` for the scope and remaining unconfirmed scenarios.
+The list below describes the limits of the Sandbox run itself.
+
 - Standard-user permissions: a disposable local account was created, but its
   direct process launch failed with `0xC0000142` before executing the test
   script. A limited scheduled task did not execute the test. Neither attempt
