@@ -45,5 +45,29 @@ Name: "{commondesktop}\Vittix Indic Keyboard"; Filename: "{app}\VittixIndicKeybo
 Filename: "{app}\VittixIndicKeyboard.exe"; Description: "{cm:LaunchProgram,Vittix Indic Keyboard}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Vittix Indic Keyboard"""; Flags: runhidden; RunOnceId: "RemoveElevatedStartup"
 Filename: "{cmd}"; Parameters: "/C taskkill /F /IM VittixIndicKeyboard.exe"; Flags: runhidden; RunOnceId: "StopKeyboard"
 Filename: "{cmd}"; Parameters: "/C taskkill /F /IM VittixIndicEditor.exe"; Flags: runhidden; RunOnceId: "StopEditor"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Users: TArrayOfString;
+  I: Integer;
+  Key, Command, Expected: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  { Inspect loaded user hives: uninstall may run with a different admin account.
+    Remove only entries pointing at this installation; preserve other paths. }
+  Expected := '"' + ExpandConstant('{app}\VittixIndicKeyboard.exe') + '"';
+  if RegGetSubkeyNames(HKU, '', Users) then
+    for I := 0 to GetArrayLength(Users) - 1 do
+    begin
+      Key := Users[I] + '\Software\Microsoft\Windows\CurrentVersion\Run';
+      if RegQueryStringValue(HKU, Key, 'Vittix Indic Keyboard', Command) then
+        if CompareText(Command, Expected) = 0 then
+          if not RegDeleteValue(HKU, Key, 'Vittix Indic Keyboard') then
+            Log('Could not remove startup entry: ' + Key);
+    end;
+end;

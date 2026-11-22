@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Fixed Raw Input packet reads to use the SDK `RID_INPUT` value (`$10000003`), restoring keyboard liveness tracking and mouse-click resets. Added dispatch tests with native-format keyboard and mouse packets, including the own-injection filter.
+- Startup changes now complete the elevated-task operation before changing the Run entry. Cancelled or failed task creation/deletion preserves the existing Run entry and saved startup preferences; regression tests cover failures and successful transitions without changing Windows state.
+- Layout-update notices now require changed shipped content when a seed record exists. User edits alone no longer advertise an update, and files already matching the current shipped version advance their seed hash so later updates apply normally.
+
 - `docs/hook-thread-design.md` re-evaluated after items 1–5 (item 6): the dedicated hook thread stays designed-not-implemented. The re-evaluation records what got easier (only one hook left, latch/elevated notifications already posted, pointer no longer stallable, throttled watchdog recovery) and what still blocks it without breaking the existing tests (synchronously-asserted lifecycle seams, immediately-asserted engine mutators, Raw Input's click reset creating the first real cross-thread engine access, no message loop in the test host), and adds a step #0 (post the click reset as a command) to the rollout for whenever stage b is taken up.
 
 - `.gitignore` (item 5d): added `TOOLS.md` anywhere (was root-anchored) and an explicit `vittix_logger_test_*.log` entry documenting the item-5c hazard. The work order's other entries (`*.dcu`, `__history/`, `__recovery/`, `*.identcache`, `*.local`, `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `HEARTBEAT.md`, `USER.md`, `.openclaw/`, `.zcode/`, `.commandcode/`, `.agents/`) were already ignored — verified, not duplicated.

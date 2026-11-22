@@ -74,9 +74,39 @@ type
     procedure RawMouseButtonDownFlags_ClearPending;
     [Test]
     procedure RawMouseMoveWheelAndButtonUp_DoNotClearPending;
+    [Test]
+    procedure RawKeyboardPacket_RefreshesLiveness;
+    [Test]
+    procedure OwnRawKeyboardPacket_DoesNotRefreshLiveness;
+    [Test]
+    procedure RawMousePacket_ClearsPendingWithoutRefreshingKeyboardLiveness;
   end;
 
 implementation
+
+type
+  // Independent SDK-layout packets: test the OS adapter as well as policy.
+  TTestRawHeader = record
+    Kind, Size: DWORD;
+    Device: THandle;
+    WParam: WPARAM;
+  end;
+  TTestRawKeyboard = record
+    MakeCode, Flags, Reserved, VKey: WORD;
+    Msg, ExtraInformation: DWORD;
+  end;
+  TTestRawMouse = record
+    Flags: WORD;
+    Buttons, RawButtons: ULONG;
+    LastX, LastY: LONG;
+    ExtraInformation: ULONG;
+  end;
+  TTestRawInput = record
+    Header: TTestRawHeader;
+    case Integer of
+      0: (Keyboard: TTestRawKeyboard);
+      1: (Mouse: TTestRawMouse);
+  end;
 
 var
   GFakeProcess: string;
@@ -84,6 +114,22 @@ var
   GFakeVKChar: string;
   GSendInputCalls: Integer;
   GEvents: TStringList = nil;
+  GTestRawInput: TTestRawInput;
+
+function FakeReadRawInput(AHandle: THandle; ACommand: UINT; AData: Pointer;
+  var ASize: UINT; AHeaderSize: UINT): UINT; stdcall;
+begin
+  Assert.AreEqual(UINT($10000003), ACommand,
+    'GetRawInputData requires the SDK RID_INPUT command');
+  Assert.AreEqual(THandle(123), AHandle, 'dispatch must forward the input handle');
+  Assert.AreEqual(UINT(SizeOf(TTestRawHeader)), AHeaderSize,
+    'the native header size must match the packet ABI');
+  Assert.IsTrue(ASize >= GTestRawInput.Header.Size,
+    'the native buffer must fit the packet');
+  Move(GTestRawInput, AData^, GTestRawInput.Header.Size);
+  ASize := GTestRawInput.Header.Size;
+  Result := ASize;
+end;
 
 function FakeForegroundProcess: string;
 begin
@@ -519,6 +565,67 @@ begin
 
   Assert.AreEqual('I', gEngineState.PendingPrebase,
     'moves, wheel, button-ups and X-buttons must leave the pending state intact');
+end;
+
+procedure TPassThroughResetTests.RawKeyboardPacket_RefreshesLiveness;
+var
+  BeforeTick, PreviousRawTick: DWORD;
+begin
+  GTestRawInput := Default(TTestRawInput);
+  GTestRawInput.Header.Kind := 1;  // RIM_TYPEKEYBOARD
+  GTestRawInput.Header.Size := SizeOf(TTestRawHeader) + SizeOf(TTestRawKeyboard);
+  PreviousRawTick := LastRawKeyboardTick;
+  try
+    NoteRawKeyboardInput(0);
+    BeforeTick := GetTickCount;
+    DispatchRawInput(123, FakeReadRawInput);
+    Assert.IsTrue(DWORD(LastRawKeyboardTick - BeforeTick) <=
+      DWORD(GetTickCount - BeforeTick), 'a valid keyboard packet records a current tick');
+  finally
+    NoteRawKeyboardInput(PreviousRawTick);
+  end;
+end;
+
+procedure TPassThroughResetTests.OwnRawKeyboardPacket_DoesNotRefreshLiveness;
+var
+  PreviousRawTick: DWORD;
+begin
+  GTestRawInput := Default(TTestRawInput);
+  GTestRawInput.Header.Kind := 1;
+  GTestRawInput.Header.Size := SizeOf(TTestRawHeader) + SizeOf(TTestRawKeyboard);
+  GTestRawInput.Keyboard.ExtraInformation := ULONG(VITTIX_SENDINPUT_TAG);
+  PreviousRawTick := LastRawKeyboardTick;
+  try
+    NoteRawKeyboardInput(12345);
+    DispatchRawInput(123, FakeReadRawInput);
+    Assert.AreEqual(DWORD(12345), LastRawKeyboardTick,
+      'our injected keyboard output must not count as physical activity');
+  finally
+    NoteRawKeyboardInput(PreviousRawTick);
+  end;
+end;
+
+procedure TPassThroughResetTests.RawMousePacket_ClearsPendingWithoutRefreshingKeyboardLiveness;
+var
+  PreviousRawTick: DWORD;
+begin
+  GFakeVKChar := 'i';
+  Assert.IsTrue(HandleKeyEvent(MakeKey($49, True)));
+  Assert.AreEqual('I', gEngineState.PendingPrebase);
+  GTestRawInput := Default(TTestRawInput);
+  GTestRawInput.Header.Size := SizeOf(TTestRawHeader) + SizeOf(TTestRawMouse);
+  GTestRawInput.Mouse.Buttons := $0001;  // RI_MOUSE_LEFT_BUTTON_DOWN
+  PreviousRawTick := LastRawKeyboardTick;
+  try
+    NoteRawKeyboardInput(12345);
+    DispatchRawInput(123, FakeReadRawInput);
+    Assert.AreEqual('', gEngineState.PendingPrebase,
+      'a real-format mouse packet must reach the click-reset policy');
+    Assert.AreEqual(DWORD(12345), LastRawKeyboardTick,
+      'mouse packets must not refresh keyboard liveness');
+  finally
+    NoteRawKeyboardInput(PreviousRawTick);
+  end;
 end;
 
 initialization

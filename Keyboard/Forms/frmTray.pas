@@ -1402,10 +1402,14 @@ begin
 end;
 
 procedure TfrmTray.ApplyRuntimeSettings(const Settings: TKeyboardAppSettingsData);
+var
+  PreviousStartWithWindows, PreviousStartElevated: Boolean;
 begin
   if Trim(Settings.LayoutsPath) = '' then
     raise Exception.Create('Layouts path cannot be empty.');
 
+  PreviousStartWithWindows := GAppSettings.StartWithWindows;
+  PreviousStartElevated := GAppSettings.StartElevated;
   GAppSettings.EnableKeyboard := Settings.EnableKeyboard;
   GAppSettings.StartWithWindows := Settings.StartWithWindows;
   GAppSettings.StartElevated := Settings.StartElevated;
@@ -1446,23 +1450,13 @@ begin
   // elevated apps (trade-offs in docs/ELEVATED_APPS.md). Exactly one
   // autostart mechanism is ever registered; creating or deleting the
   // elevated task shows one UAC prompt.
-  if GAppSettings.StartElevated then
+  if not ApplyStartupSettings(APP_RUN_NAME, Application.ExeName,
+    Settings.StartWithWindows, Settings.StartElevated) then
   begin
-    DisableStartup(APP_RUN_NAME);
-    if not EnableStartupElevated(APP_RUN_NAME, Application.ExeName) then
-      Notify('The elevated startup task could not be registered (it needs a '
-        + 'UAC confirmation). Windows startup was not changed; see '
-        + 'docs/ELEVATED_APPS.md.');
-  end
-  else
-  begin
-    if not DisableStartupElevated(APP_RUN_NAME) then
-      LogError('The elevated startup task could not be removed; delete the '
-        + 'scheduled task "' + APP_RUN_NAME + '" manually');
-    if GAppSettings.StartWithWindows then
-      EnableStartup(APP_RUN_NAME, Application.ExeName)
-    else
-      DisableStartup(APP_RUN_NAME);
+    GAppSettings.StartWithWindows := PreviousStartWithWindows;
+    GAppSettings.StartElevated := PreviousStartElevated;
+    Notify('Windows startup could not be changed. The previous startup '
+      + 'settings were kept; approve the UAC prompt to try again.');
   end;
 
   GAppSettings.Save;

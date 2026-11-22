@@ -52,6 +52,15 @@ Guards: the per-foreground-window re-arm and the one-time balloon.
 5. With "Start elevated" enabled (docs/ELEVATED_APPS.md), log off/on (or run
    the scheduled task): Vittix starts elevated and typing in elevated
    Notepad is translated. Unchecking removes the task (one UAC prompt).
+6. Start with normal "Start with Windows" enabled, then enable "Start
+   elevated" and cancel UAC. Expected: the existing Run entry remains,
+   reopening Settings still shows "Start elevated" off, and the tray
+   reports that the previous startup settings were kept.
+7. Start with the elevated task enabled, then uncheck "Start elevated" and
+   cancel its deletion prompt. Expected: the task remains, no Run entry is
+   added, and reopening Settings still shows "Start elevated" on. Retry
+   and approve UAC: the task is removed and the selected normal startup
+   behavior takes effect.
 
 ## Elevated-foreground detection
 
@@ -101,3 +110,31 @@ Raw Input mouse buttons — mouse moves no longer round-trip through the app).
 1. In the Layout Editor, save a layout twice (creates `_backup\`), then
    restart the keyboard app and check the tray menu: no duplicate layout
    entry named after a backup, layout count matches the folder's real files.
+
+## Release candidate verification — 2026-11-22
+
+Automated evidence: Debug and Release Win32 builds of tests, keyboard, and
+editor succeeded; both test runs passed 402/402 tests, with zero failures or
+errors. Layout inventory validation passed for 21 files. Inno Setup 7 compiled
+the installer, including the uninstall cleanup changes. Whitespace check passed.
+The test runs used a workspace-local TEMP/TMP because the agent sandbox denied
+the default temporary directory. Signing was not configured.
+
+Manual status: NOT COMPLETED. Physical keyboard timing, elevated target typing,
+lock/unlock, sleep/resume, USB reconnect, and clean-account installation scenarios
+have not been exercised by this verification. Do not treat compilation as proof
+that these checks passed.
+
+Additional installation checks to record before publishing:
+
+- Fresh install and first launch as a standard user; layouts load and settings persist.
+- Upgrade with existing settings and edited layouts; user changes survive.
+- Exercise normal and elevated startup, including UAC cancellation and logon.
+- Uninstall after enabling each startup mode; verify the Run entry and scheduled
+  task are removed, while unrelated startup entries remain unchanged.
+- Reinstall and launch successfully.
+- For another logged-in user, verify Run cleanup; unloaded user profiles are not
+  cleaned by the installer and require disabling startup before uninstall.
+
+Record Windows version, account type, candidate commit, target applications,
+actual results, and failures when completing these checks.

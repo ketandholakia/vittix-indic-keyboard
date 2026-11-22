@@ -72,6 +72,9 @@ type
   // Narrow OS boundary for lifecycle tests; nil fields use the Windows API.
   TInstallHook = function: THandle;
   TRemoveHook = procedure(AHandle: THandle);
+  // Replace only the OS read in dispatch tests; nil uses GetRawInputData.
+  TRawInputDataReader = function(AHandle: THandle; ACommand: UINT;
+    AData: Pointer; var ASize: UINT; AHeaderSize: UINT): UINT; stdcall;
   // Item 2: InstallMouse is gone with the WH_MOUSE_LL hook (Raw Input mouse
   // buttons replaced it); RemoveInput still releases the keyboard hook.
   THookLifecycleDependencies = record
@@ -190,7 +193,8 @@ procedure TouchHookHeartbeat;
 function HookHeartbeatTick: DWORD;
 procedure NoteRawKeyboardInput(ATick: DWORD);
 function LastRawKeyboardTick: DWORD;
-procedure DispatchRawInput(AHRawInput: THandle);
+procedure DispatchRawInput(AHRawInput: THandle;
+  AReadData: TRawInputDataReader = nil);
 function RegisterRawInputSinks(ATargetWnd: HWND): Boolean;
 function HookHeartbeatIsStale(const ANowTick, AHeartbeatTick,
   ARawKeyTick: DWORD): Boolean;
@@ -1172,7 +1176,7 @@ type
 
 const
   RIDEV_INPUTSINK = $00000100;   // deliver WM_INPUT even when not foreground
-  RID_INPUT = $10000000;
+  RID_INPUT = $10000003;         // WinUser.h: read the complete raw packet
   RIM_TYPEMOUSE = 0;
   RIM_TYPEKEYBOARD = 1;
   // RAWMOUSE.usButtonFlags values (WinUser.h); only the downs matter here.
@@ -1223,13 +1227,15 @@ end;
   so it is excluded and our injected text never refreshes the "physical key"
   signal. Foreign injected events cannot be told apart and count as input,
   which errs toward (conservative) detection. }
-procedure DispatchRawInput(AHRawInput: THandle);
+procedure DispatchRawInput(AHRawInput: THandle; AReadData: TRawInputDataReader);
 var
   Raw: TRawInput;
   Size: UINT;
 begin
+  if not Assigned(AReadData) then
+    AReadData := GetRawInputData;
   Size := SizeOf(Raw);
-  if GetRawInputData(AHRawInput, RID_INPUT, @Raw, Size,
+  if AReadData(AHRawInput, RID_INPUT, @Raw, Size,
     SizeOf(TRawInputHeader)) = UINT($FFFFFFFF) then
     Exit;   // query failed: this event proves nothing, fail-open
   if Raw.Header.dwType = RIM_TYPEKEYBOARD then

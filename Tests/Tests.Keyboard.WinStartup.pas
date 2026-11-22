@@ -8,14 +8,8 @@ uses
   WinStartup;
 
 type
-  // Item 4: the "Start elevated" option shells out to schtasks.exe. Only
-  // the ARGUMENT BUILDERS are unit-tested - they are pure strings, and the
-  // exact quoting is what breaks silently (an unquoted path with spaces
-  // becomes a broken /TR). The executors (EnableStartupElevated /
-  // DisableStartupElevated) run real schtasks with UAC prompts and are
-  // manual-verification material (docs/ELEVATED_APPS.md); the Run-key
-  // helpers write real registry state and stay untested for the same
-  // reason (working rule #4: no real system mutation from tests).
+  // Argument builders and startup transitions are tested without changing
+  // Windows state. The OS executors still need manual UAC verification.
   [TestFixture]
   TWinStartupElevatedTests = class
   public
@@ -27,7 +21,139 @@ type
     procedure DeleteArgs_Force;
   end;
 
+  [TestFixture]
+  TStartupTransitionTests = class
+  private
+    FDependencies: TStartupDependencies;
+  public
+    [Setup]
+    procedure Setup;
+    [Test]
+    procedure CreateFailure_PreservesRunEntry;
+    [Test]
+    procedure DeleteFailure_DoesNotEnableRunEntry;
+    [Test]
+    procedure DeleteFailure_DoesNotDisableRunEntry;
+    [Test]
+    procedure CreateSuccess_RemovesRunAfterTaskCreated;
+    [Test]
+    procedure DeleteSuccess_EnablesRunAfterTaskRemoved;
+    [Test]
+    procedure DisableAll_RemovesTaskBeforeRunEntry;
+  end;
+
 implementation
+
+var
+  StartupRunEnabled, StartupTaskEnabled, StartupTaskSucceeds: Boolean;
+  StartupActions: string;
+
+procedure FakeEnableRun(const AppName, AppPath: string);
+begin
+  StartupActions := StartupActions + 'enable-run;';
+  StartupRunEnabled := True;
+end;
+
+procedure FakeDisableRun(const AppName: string);
+begin
+  StartupActions := StartupActions + 'disable-run;';
+  StartupRunEnabled := False;
+end;
+
+function FakeEnableElevated(const AppName, AppPath: string): Boolean;
+begin
+  StartupActions := StartupActions + 'create-task;';
+  Result := StartupTaskSucceeds;
+  if Result then
+    StartupTaskEnabled := True;
+end;
+
+function FakeDisableElevated(const AppName: string): Boolean;
+begin
+  StartupActions := StartupActions + 'delete-task;';
+  Result := StartupTaskSucceeds;
+  if Result then
+    StartupTaskEnabled := False;
+end;
+
+procedure TStartupTransitionTests.Setup;
+begin
+  StartupRunEnabled := False;
+  StartupTaskEnabled := False;
+  StartupTaskSucceeds := True;
+  StartupActions := '';
+  FDependencies.EnableRun := FakeEnableRun;
+  FDependencies.DisableRun := FakeDisableRun;
+  FDependencies.EnableElevated := FakeEnableElevated;
+  FDependencies.DisableElevated := FakeDisableElevated;
+end;
+
+procedure TStartupTransitionTests.CreateFailure_PreservesRunEntry;
+begin
+  StartupRunEnabled := True;
+  StartupTaskSucceeds := False;  // cancelled UAC / failed creation
+  Assert.IsFalse(ApplyStartupSettings('Vittix', 'Vittix.exe', True, True,
+    FDependencies));
+  Assert.IsTrue(StartupRunEnabled, 'keep the previous startup mechanism');
+  Assert.IsFalse(StartupTaskEnabled);
+  Assert.AreEqual('create-task;', StartupActions,
+    'failed creation must not touch the Run entry');
+end;
+
+procedure TStartupTransitionTests.DeleteFailure_DoesNotEnableRunEntry;
+begin
+  StartupTaskEnabled := True;
+  StartupTaskSucceeds := False;
+  Assert.IsFalse(ApplyStartupSettings('Vittix', 'Vittix.exe', True, False,
+    FDependencies));
+  Assert.IsTrue(StartupTaskEnabled);
+  Assert.IsFalse(StartupRunEnabled, 'do not leave two startup mechanisms');
+  Assert.AreEqual('delete-task;', StartupActions);
+end;
+
+procedure TStartupTransitionTests.DeleteFailure_DoesNotDisableRunEntry;
+begin
+  StartupTaskEnabled := True;
+  StartupRunEnabled := True;
+  StartupTaskSucceeds := False;
+  Assert.IsFalse(ApplyStartupSettings('Vittix', 'Vittix.exe', False, False,
+    FDependencies));
+  Assert.IsTrue(StartupRunEnabled, 'failure must preserve even pre-existing mixed state');
+  Assert.IsTrue(StartupTaskEnabled);
+  Assert.AreEqual('delete-task;', StartupActions);
+end;
+
+procedure TStartupTransitionTests.CreateSuccess_RemovesRunAfterTaskCreated;
+begin
+  StartupRunEnabled := True;
+  Assert.IsTrue(ApplyStartupSettings('Vittix', 'Vittix.exe', True, True,
+    FDependencies));
+  Assert.IsTrue(StartupTaskEnabled);
+  Assert.IsFalse(StartupRunEnabled);
+  Assert.AreEqual('create-task;disable-run;', StartupActions,
+    'create the replacement before removing the working startup entry');
+end;
+
+procedure TStartupTransitionTests.DeleteSuccess_EnablesRunAfterTaskRemoved;
+begin
+  StartupTaskEnabled := True;
+  Assert.IsTrue(ApplyStartupSettings('Vittix', 'Vittix.exe', True, False,
+    FDependencies));
+  Assert.IsFalse(StartupTaskEnabled);
+  Assert.IsTrue(StartupRunEnabled);
+  Assert.AreEqual('delete-task;enable-run;', StartupActions);
+end;
+
+procedure TStartupTransitionTests.DisableAll_RemovesTaskBeforeRunEntry;
+begin
+  StartupTaskEnabled := True;
+  StartupRunEnabled := True;
+  Assert.IsTrue(ApplyStartupSettings('Vittix', 'Vittix.exe', False, False,
+    FDependencies));
+  Assert.IsFalse(StartupTaskEnabled);
+  Assert.IsFalse(StartupRunEnabled);
+  Assert.AreEqual('delete-task;disable-run;', StartupActions);
+end;
 
 procedure TWinStartupElevatedTests.CreateArgs_QuoteAndFlags;
 var
@@ -63,5 +189,6 @@ end;
 
 initialization
   TDUnitX.RegisterTestFixture(TWinStartupElevatedTests);
+  TDUnitX.RegisterTestFixture(TStartupTransitionTests);
 
 end.

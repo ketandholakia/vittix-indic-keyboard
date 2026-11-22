@@ -55,10 +55,13 @@ checkbox automates it:
   - instead of the HKCU `Run` key (the Run key cannot start a process
   elevated). Applying the setting shows **one UAC prompt** (creating or
   deleting a `/RL HIGHEST` task requires administrator rights); the prompt
-  is cancelled or times out (60 s), Windows startup is left unchanged and
-  the tray says so.
+  is cancelled or the task operation fails, the existing Run entry and
+  saved startup preferences are kept, and the tray says so. The Run entry
+  is removed only after the elevated task is successfully registered.
 - **Off (default):** the task is removed (with its own UAC prompt if it
-  existed) and the normal "Start with Windows" Run-key behavior applies.
+  existed) before the normal "Start with Windows" Run-key behavior applies.
+  Cancelling deletion keeps the task and its saved preference; it does not
+  add a second startup mechanism.
 - Existing installs are untouched until the user opts in; both mechanisms
   are never registered at once.
 

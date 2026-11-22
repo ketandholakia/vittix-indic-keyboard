@@ -16,6 +16,28 @@ procedure EnableStartup(const AppName, AppPath: string);
 procedure DisableStartup(const AppName: string);
 function IsStartupEnabled(const AppName: string): Boolean;
 
+type
+  TEnableStartupAction = procedure(const AppName, AppPath: string);
+  TDisableStartupAction = procedure(const AppName: string);
+  TEnableElevatedStartupAction = function(const AppName, AppPath: string): Boolean;
+  TDisableElevatedStartupAction = function(const AppName: string): Boolean;
+  // Tests replace all four actions, avoiding registry writes and UAC prompts.
+  // Nil fields select the existing Windows helpers.
+  TStartupDependencies = record
+    EnableRun: TEnableStartupAction;
+    DisableRun: TDisableStartupAction;
+    EnableElevated: TEnableElevatedStartupAction;
+    DisableElevated: TDisableElevatedStartupAction;
+  end;
+
+// False means the elevated operation failed: retain the current Run entry
+// and do not persist the requested startup preferences.
+function ApplyStartupSettings(const AppName, AppPath: string;
+  AStartWithWindows, AStartElevated: Boolean): Boolean; overload;
+function ApplyStartupSettings(const AppName, AppPath: string;
+  AStartWithWindows, AStartElevated: Boolean;
+  const ADependencies: TStartupDependencies): Boolean; overload;
+
 { --------------------------------------------------
   Item 4: elevated autostart ("Start elevated", default off).
 
@@ -51,9 +73,52 @@ implementation
 const
   RUN_KEY = '\Software\Microsoft\Windows\CurrentVersion\Run';
   SCHTASKS_EXE = 'schtasks.exe';
-  // A UAC prompt can wait for the user; 60 s is generous without hanging
-  // the settings apply forever on an abandoned prompt.
+  // Bound the wait for schtasks to finish after the UAC prompt.
   SCHTASKS_WAIT_MS = 60000;
+
+function ApplyStartupSettings(const AppName, AppPath: string;
+  AStartWithWindows, AStartElevated: Boolean): Boolean;
+begin
+  Result := ApplyStartupSettings(AppName, AppPath, AStartWithWindows,
+    AStartElevated, Default(TStartupDependencies));
+end;
+
+function ApplyStartupSettings(const AppName, AppPath: string;
+  AStartWithWindows, AStartElevated: Boolean;
+  const ADependencies: TStartupDependencies): Boolean;
+var
+  Actions: TStartupDependencies;
+begin
+  Actions := ADependencies;
+  if not Assigned(Actions.EnableRun) then
+    Actions.EnableRun := EnableStartup;
+  if not Assigned(Actions.DisableRun) then
+    Actions.DisableRun := DisableStartup;
+  if not Assigned(Actions.EnableElevated) then
+    Actions.EnableElevated := EnableStartupElevated;
+  if not Assigned(Actions.DisableElevated) then
+    Actions.DisableElevated := DisableStartupElevated;
+
+  // Complete the operation that needs UAC before touching the Run entry.
+  // A cancelled/failed task operation must preserve the working mechanism.
+  Result := False;
+  if AStartElevated then
+  begin
+    if not Actions.EnableElevated(AppName, AppPath) then
+      Exit;
+    Actions.DisableRun(AppName);
+  end
+  else
+  begin
+    if not Actions.DisableElevated(AppName) then
+      Exit;
+    if AStartWithWindows then
+      Actions.EnableRun(AppName, AppPath)
+    else
+      Actions.DisableRun(AppName);
+  end;
+  Result := True;
+end;
 
 function BuildSchtasksCreateArgs(const ATaskName, AAppPath: string): string;
 begin

@@ -66,6 +66,10 @@ type
     [Test]
     procedure SeededUpdate_UserModifiedFile_IsCollectedAsWithheld;
     [Test]
+    procedure SeededUpdate_UserModifiedWithoutShippedChange_IsNotWithheld;
+    [Test]
+    procedure SeededUpdate_UserAlreadyMatchesNewShipped_IsAdopted;
+    [Test]
     procedure SeededUpdate_OrphanLayout_IsLoggedNotDeleted;
     [Test]
     procedure SeededReset_BackupsThenCopies_AndUpdatesManifest;
@@ -489,8 +493,65 @@ begin
   end;
 end;
 
-// Item 5a: a manifest entry whose shipped counterpart is gone but whose
-// per-user file still exists is logged as an orphan and NEVER deleted.
+// A user edit alone must not create an available-update notification.
+procedure TLayoutsPathResolverTests.SeededUpdate_UserModifiedWithoutShippedChange_IsNotWithheld;
+var
+  PerUserRoot, Shipped, Resolved: string;
+  Withheld, Log: TStringList;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'shipped-v1');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'shipped-v1');
+  UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.0', nil);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'my edits');
+
+  Withheld := TStringList.Create;
+  Log := TStringList.Create;
+  try
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.1', Log, Withheld);
+    Assert.AreEqual(0, Withheld.Count,
+      'an app-version change without changed shipped content is not a layout update');
+    Assert.IsFalse(Log.Text.Contains('newer shipped version exists'),
+      'the log must not claim an update exists for unchanged shipped content');
+    Assert.AreEqual('my edits', TFile.ReadAllText(TPath.Combine(Resolved, 'rem.json')));
+  finally
+    Log.Free;
+    Withheld.Free;
+  end;
+end;
+
+procedure TLayoutsPathResolverTests.SeededUpdate_UserAlreadyMatchesNewShipped_IsAdopted;
+var
+  PerUserRoot, Shipped, Resolved: string;
+  Withheld: TStringList;
+begin
+  PerUserRoot := NewTempDir;
+  Shipped := NewTempDir;
+  Resolved := TPath.Combine(PerUserRoot, 'layouts');
+  TDirectory.CreateDirectory(Resolved);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'shipped-v1');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'shipped-v1');
+  UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.0', nil);
+  TFile.WriteAllText(TPath.Combine(Resolved, 'rem.json'), 'shipped-v2');
+  TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'shipped-v2');
+  Withheld := TStringList.Create;
+  try
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.1', nil, Withheld);
+    Assert.AreEqual(0, Withheld.Count, 'an already-applied update is not withheld');
+    TFile.WriteAllText(TPath.Combine(Shipped, 'rem.json'), 'shipped-v3');
+    UpdateSeededLayouts(Resolved, PerUserRoot, Shipped, '1.2', nil, Withheld);
+    Assert.AreEqual('shipped-v3', TFile.ReadAllText(TPath.Combine(Resolved, 'rem.json')),
+      'adoption must advance the seed hash so future updates apply automatically');
+    Assert.AreEqual(0, Withheld.Count);
+  finally
+    Withheld.Free;
+  end;
+end;
+
+// A tracked file no longer shipped is logged as an orphan, never deleted.
 procedure TLayoutsPathResolverTests.SeededUpdate_OrphanLayout_IsLoggedNotDeleted;
 var
   PerUserRoot, Shipped, Resolved: string;

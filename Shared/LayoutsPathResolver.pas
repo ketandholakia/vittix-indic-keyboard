@@ -52,10 +52,11 @@ function ReadConfiguredLayoutsPath(const ASettingsIniPath,
     - per-user copy missing            -> copy it (record the hash);
     - per-user copy hash == recorded   -> the user never edited it, so a
       shipped file that now differs is OVERWRITTEN (after EnsureBackup);
+    - per-user copy hash == current shipped -> adopt it into the manifest;
     - per-user copy hash != recorded (or no record) -> the user modified it:
-      leave it alone, log a warning through ALog (nil-tolerant) and add its
-      seed key to AWithheld (nil-tolerant, item 5a) so the tray can offer a
-      "Reset to shipped" action.
+      leave it alone and log a warning through ALog (nil-tolerant). Add its
+      seed key to AWithheld only if the shipped hash also changed (or no
+      record exists), so custom edits alone never advertise a new update.
   Files the user created (absent from the shipped tree) are never touched;
   the loop iterates shipped files only. After it, manifest entries whose
   per-user file still exists while the SHIPPED counterpart is gone are
@@ -392,13 +393,19 @@ begin
               end;
             end;
           end
-          else
+          else if SameText(UserHash, ShippedHash) then
+            // The current shipped contents were already applied manually.
+            Manifest.AddOrSetValue(SeedKey, ShippedHash)
+          else if not SameText(ShippedHash, RecordedHash) then
           begin
             SeedLog(ALog, 'warning', 'layout ' + SeedKey +
               ' was modified by the user; leaving it alone (a newer shipped version exists)');
             if AWithheld <> nil then
               AWithheld.Add(SeedKey);
-          end;
+          end
+          else
+            SeedLog(ALog, 'warning', 'layout ' + SeedKey +
+              ' was modified by the user; leaving it alone (no shipped update)');
         end
         else if SameText(UserHash, ShippedHash) then
         begin
