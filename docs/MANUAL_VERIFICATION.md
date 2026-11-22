@@ -132,13 +132,17 @@ Windows version, account type, target applications, and exact installer hash
 were not supplied.
 
 The confirmation does not separately establish UAC cancellation, lock/unlock,
-sleep/resume, USB reconnect, older-version upgrades, or other-user profile cleanup.
+sleep/resume, USB reconnect, or other-user profile cleanup.
 Those checks remain unconfirmed; the full checklist is not yet signed off.
+
+Release scope: this is the first prerelease, with no previous production release.
+Older-version upgrade testing is not applicable and is not a prerelease gate.
+Same-version overinstall and preservation of user edits passed in Sandbox.
 
 Additional installation checks to record before publishing:
 
 - Fresh install and first launch as a standard user; layouts load and settings persist.
-- Upgrade with existing settings and edited layouts; user changes survive.
+- Older-version upgrade: not applicable for this first prerelease.
 - Exercise normal and elevated startup, including UAC cancellation and logon.
 - Uninstall after enabling each startup mode; verify the Run entry and scheduled
   task are removed, while unrelated startup entries remain unchanged.

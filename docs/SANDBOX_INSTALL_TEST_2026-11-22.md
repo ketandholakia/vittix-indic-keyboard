@@ -51,8 +51,9 @@ The list below describes the limits of the Sandbox run itself.
   script. A limited scheduled task did not execute the test. Neither attempt
   provides evidence about application behavior under a standard account.
 - Interactive UAC approval/cancellation and normal/elevated startup at logon.
-- Upgrade from an older release with legacy settings. Same-version overinstall
-  passed; an older-version upgrade was not tested.
+- Older-version upgrade: not applicable for this first prerelease; the user
+  confirmed there is no previous production version to support. Same-version
+  overinstall passed.
 - Cleanup of other loaded users and unloaded user profiles. The installer only
   examines loaded user hives; unloaded-profile cleanup remains a limitation.
 - Graceful settings editing/saving through the UI and physical typing checks

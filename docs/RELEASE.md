@@ -1,5 +1,9 @@
 # Release process
 
+Current scope: first prerelease, with no previous production release.
+Older-version upgrade testing is not required for this prerelease. Preserve
+user settings and layout edits across same-version overinstalls and reinstalls.
+
 ## 1. Verify
 
 ```bat
