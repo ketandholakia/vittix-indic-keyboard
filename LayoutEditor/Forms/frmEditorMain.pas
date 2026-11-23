@@ -164,6 +164,8 @@ type
     pnlAppSettings: TPanel;
     lblKeyFontSize: TLabel;
     ComboBoxKeyFontSize: TComboBox;
+    lblCaptionFontSize: TLabel;
+    ComboBoxCaptionFontSize: TComboBox;
   procedure UpdateLayoutPreview;
     procedure edtSearchDirectChange(Sender: TObject);
     procedure edtSearchPrebaseChange(Sender: TObject);
@@ -171,6 +173,7 @@ type
     procedure edtSearchSequencesChange(Sender: TObject);
     procedure edtSearchModifiersChange(Sender: TObject);
     procedure ComboBoxKeyFontSizeChange(Sender: TObject);
+    procedure ComboBoxCaptionFontSizeChange(Sender: TObject);
 
     procedure FormCreate(Sender: TObject);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -551,7 +554,11 @@ begin
   ComboBoxKeyFontSize.Items.Add('32');
   ComboBoxKeyFontSize.Text := IntToStr(GEditorSettings.KeyFontSize);
   ComboBoxKeyFontSize.OnChange := ComboBoxKeyFontSizeChange;
-  vkvKeyboard.Font.Size := GEditorSettings.KeyFontSize;
+  ComboBoxCaptionFontSize.Items.Assign(ComboBoxKeyFontSize.Items);
+  ComboBoxCaptionFontSize.Text := IntToStr(GEditorSettings.CaptionFontSize);
+  ComboBoxCaptionFontSize.OnChange := ComboBoxCaptionFontSizeChange;
+  vkvKeyboard.Font.Size := GEditorSettings.CaptionFontSize;
+  vkvKeyboard.GlyphFontSize := GEditorSettings.KeyFontSize;
 
   // Populate script/language options
   ComboBoxScript.Items.Clear;
@@ -638,9 +645,22 @@ procedure TfrmEditorMain.ComboBoxKeyFontSizeChange(Sender: TObject);
 var
   NewSize: Integer;
 begin
-  if TryStrToInt(ComboBoxKeyFontSize.Text, NewSize) then
+  if TryStrToInt(ComboBoxKeyFontSize.Text, NewSize) and (NewSize > 0) then
   begin
     GEditorSettings.KeyFontSize := NewSize;
+    GEditorSettings.Save;
+    vkvKeyboard.GlyphFontSize := NewSize;
+    UpdateOutputPreview;
+  end;
+end;
+
+procedure TfrmEditorMain.ComboBoxCaptionFontSizeChange(Sender: TObject);
+var
+  NewSize: Integer;
+begin
+  if TryStrToInt(ComboBoxCaptionFontSize.Text, NewSize) and (NewSize > 0) then
+  begin
+    GEditorSettings.CaptionFontSize := NewSize;
     GEditorSettings.Save;
     vkvKeyboard.Font.Size := NewSize;
     vkvKeyboard.Invalidate;

@@ -720,7 +720,7 @@ object frmEditorMain: TfrmEditorMain
           Left = 0
           Top = 451
           Width = 338
-          Height = 104
+          Height = 136
           Align = alTop
           BevelOuter = bvNone
           Color = clWhite
@@ -750,9 +750,9 @@ object frmEditorMain: TfrmEditorMain
           object lblKeyFontSize: TLabel
             Left = 14
             Top = 42
-            Width = 73
+            Width = 124
             Height = 15
-            Caption = 'Key Font Size'
+            Caption = 'Mapped character size'
             Font.Charset = DEFAULT_CHARSET
             Font.Color = 5592405
             Font.Height = -12
@@ -773,9 +773,35 @@ object frmEditorMain: TfrmEditorMain
             ParentFont = False
             TabOrder = 0
           end
+          object lblCaptionFontSize: TLabel
+            Left = 14
+            Top = 74
+            Width = 115
+            Height = 15
+            Caption = 'English caption size'
+            Font.Charset = DEFAULT_CHARSET
+            Font.Color = 5592405
+            Font.Height = -12
+            Font.Name = 'Segoe UI'
+            Font.Style = []
+            ParentFont = False
+          end
+          object ComboBoxCaptionFontSize: TComboBox
+            Left = 170
+            Top = 72
+            Width = 156
+            Height = 25
+            Font.Charset = DEFAULT_CHARSET
+            Font.Color = clWindowText
+            Font.Height = -13
+            Font.Name = 'Segoe UI'
+            Font.Style = []
+            ParentFont = False
+            TabOrder = 1
+          end
           object chkHighContrast: TCheckBox
             Left = 14
-            Top = 72
+            Top = 104
             Width = 160
             Height = 24
             Hint = 'Toggle high-contrast colours for accessibility'
@@ -788,11 +814,11 @@ object frmEditorMain: TfrmEditorMain
             ParentFont = False
             ParentShowHint = False
             ShowHint = True
-            TabOrder = 1
+            TabOrder = 2
           end
           object btnHelp: TButton
             Left = 206
-            Top = 70
+            Top = 102
             Width = 108
             Height = 28
             Hint = 'Show help, user guide and about'
@@ -805,7 +831,7 @@ object frmEditorMain: TfrmEditorMain
             ParentFont = False
             ParentShowHint = False
             ShowHint = True
-            TabOrder = 2
+            TabOrder = 3
           end
         end
         object pnlDiagnostics: TPanel

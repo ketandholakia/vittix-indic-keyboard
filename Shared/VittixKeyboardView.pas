@@ -102,6 +102,7 @@ type
     FUnmappedColor: TColor;
     FSelectedColor: TColor;
     FGlyphFontName: string;
+    FGlyphFontSize: Integer;
     FHits: TArray<TKeyboardKeyHit>;
     FRows: TArray<TKeyRowDef>;
     FOnKeySelect: TVittixKeySelectEvent;
@@ -117,6 +118,7 @@ type
     procedure SetUnmappedColor(const Value: TColor);
     procedure SetSelectedColor(const Value: TColor);
     procedure SetGlyphFontName(const Value: string);
+    procedure SetGlyphFontSize(const Value: Integer);
 
     function  GetGlyphForKey(const Key: string): string;
     function  KeyPixelWidth(const KeyDef: TKeyDef): Integer;
@@ -186,6 +188,10 @@ type
     // no family.
     property GlyphFontName: string read FGlyphFontName
       write SetGlyphFontName;
+    // Independent mapped-character size in points. Zero follows Font.Size
+    // for existing consumers such as the on-screen keyboard.
+    property GlyphFontSize: Integer read FGlyphFontSize
+      write SetGlyphFontSize default 0;
 
     property OnKeySelect: TVittixKeySelectEvent
       read FOnKeySelect write FOnKeySelect;
@@ -598,6 +604,15 @@ end;
   Painting
 ------------------------------------------------- }
 
+procedure TVittixKeyboardView.SetGlyphFontSize(const Value: Integer);
+begin
+  if (Value >= 0) and (FGlyphFontSize <> Value) then
+  begin
+    FGlyphFontSize := Value;
+    Invalidate;
+  end;
+end;
+
 procedure TVittixKeyboardView.Paint;
 var
   Row: TKeyRowDef;
@@ -752,6 +767,10 @@ begin
   Canvas.Rectangle(R);
   Canvas.Pen.Width   := 1;
 
+  // Reset the size as well as the family on every key: the preceding key
+  // may have drawn its mapped character at a different size.
+  Canvas.Font.Assign(Font);
+
   if KeyDef.IsSpecial then
   begin
     Canvas.Font.Name := Font.Name;
@@ -780,6 +799,8 @@ begin
     if GlyphFont = '' then
       GlyphFont := Font.Name;
     Canvas.Font.Name := GlyphFont;
+    if FGlyphFontSize > 0 then
+      Canvas.Font.Size := FGlyphFontSize;
     Canvas.Font.Style := [fsBold];
     Canvas.TextOut(
       R.Left + (R.Width  div 2) - (Canvas.TextWidth (Glyph) div 2),

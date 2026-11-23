@@ -16,6 +16,7 @@ type
     FIniPath: string;
   public
     KeyFontSize: Integer;
+    CaptionFontSize: Integer;
 
     constructor Create;
     destructor Destroy; override;
@@ -49,11 +50,17 @@ end;
 procedure TLayoutEditorSettings.Load;
 begin
   KeyFontSize := FIni.ReadInteger('Appearance', 'KeyFontSize', 9);
+  CaptionFontSize := FIni.ReadInteger('Appearance', 'CaptionFontSize', 9);
+  if KeyFontSize <= 0 then
+    KeyFontSize := 9;
+  if CaptionFontSize <= 0 then
+    CaptionFontSize := 9;
 end;
 
 procedure TLayoutEditorSettings.Save;
 begin
   FIni.WriteInteger('Appearance', 'KeyFontSize', KeyFontSize);
+  FIni.WriteInteger('Appearance', 'CaptionFontSize', CaptionFontSize);
   FIni.UpdateFile;
 end;
 
