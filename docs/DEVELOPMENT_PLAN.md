@@ -3,7 +3,7 @@
 **Plan date:** 2026-11-28
 **Planning baseline:** `main` at `13914e8`, plus the uncommitted character-helper work inventoried in Phase 0
 **Predecessor:** [history/DEVELOPMENT_PLAN_2026-08-31.md](history/DEVELOPMENT_PLAN_2026-08-31.md) — its M0–M6 milestones are executed; surviving M7 material is absorbed here
-**Primary inputs:** the November 2026 full-project review (source document for this plan; archive it in Phase 1), [docs/RELEASE.md](RELEASE.md), [docs/SANDBOX_INSTALL_TEST_2026-11-22.md](SANDBOX_INSTALL_TEST_2026-11-22.md), [UI_UX_REVIEW_2026-09-16.md](../UI_UX_REVIEW_2026-09-16.md), [docs/hook-thread-design.md](hook-thread-design.md)
+**Primary inputs:** the November 2026 full-project review (source document for this plan; archive it in Phase 1), [docs/RELEASE.md](RELEASE.md), [docs/SANDBOX_INSTALL_TEST_2026-11-22.md](SANDBOX_INSTALL_TEST_2026-11-22.md), [UI_UX_REVIEW_2026-09-16.md](history/UI_UX_REVIEW_2026-09-16.md), [docs/hook-thread-design.md](hook-thread-design.md)
 
 ## 1. Objective
 
