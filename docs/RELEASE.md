@@ -67,7 +67,30 @@ For a custom compiler location, set `ISCC_PATH` to the full path to
 Output: `build\VittixIndicKeyboardSetup.exe`. Sign the installer with the
 same signtool command if a certificate is available.
 
-## 4. Manual real-hardware pass
+## 4. Source archive
+
+The source zip is produced with `git archive`, which exports **tracked files
+only** — agent/tool files (`AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`,
+`HEARTBEAT.md`, `TOOLS.md`, `.openclaw/`, `.zcode/`, `.commandcode/`,
+`.agents/`) and build junk (`__history/`, `*.identcache`, `*.local`) are all
+gitignored, so they are excluded **by construction** instead of by remembering
+an exclude list. Never hand-pick files into a zip.
+
+```bat
+git archive --format=zip -o vittix-indic-keyboard-1.0.0-src.zip v1.0.0
+```
+
+Verify the archive before publishing (Git Bash `tar` or any zip lister):
+
+```bash
+tar -tf vittix-indic-keyboard-1.0.0-src.zip | grep -iE "SOUL|IDENTITY|HEARTBEAT|USER\.md|AGENTS|TOOLS\.md|__history|identcache|\.local$|\.openclaw|\.zcode|\.commandcode|\.agents|\.zip$|build/"
+```
+
+The grep must return nothing. A spot check of the full listing should show
+only product content: source trees, `layouts/`, `docs/`, `installer/`,
+`Tests/`, `README.md`, `LICENSE.txt`, `CHANGELOG.md`.
+
+## 5. Manual real-hardware pass
 
 Run the checklist in `docs/MANUAL_VERIFICATION.md` (Tab/Enter ordering,
 injection latch, watchdog, layout loading) on physical hardware before
