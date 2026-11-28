@@ -80,10 +80,13 @@ an exclude list. Never hand-pick files into a zip.
 git archive --format=zip -o vittix-indic-keyboard-1.0.0-src.zip v1.0.0
 ```
 
-Verify the archive before publishing (Git Bash `tar` or any zip lister):
+Verify the archive before publishing. Use a bare-filename listing —
+`unzip -Z1` (Git Bash) or any zip lister — and grep only the entry names:
+listing formats that print an `Archive: ...zip` header line will false-positive
+on the archive's own filename.
 
 ```bash
-tar -tf vittix-indic-keyboard-1.0.0-src.zip | grep -iE "SOUL|IDENTITY|HEARTBEAT|USER\.md|AGENTS|TOOLS\.md|__history|identcache|\.local$|\.openclaw|\.zcode|\.commandcode|\.agents|\.zip$|build/"
+unzip -Z1 vittix-indic-keyboard-1.0.0-src.zip | grep -iE "SOUL|IDENTITY|HEARTBEAT|USER\.md|AGENTS|TOOLS\.md|__history|identcache|\.local$|\.openclaw|\.zcode|\.commandcode|\.agents|\.zip$|build/"
 ```
 
 The grep must return nothing. A spot check of the full listing should show
