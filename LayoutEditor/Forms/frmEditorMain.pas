@@ -29,6 +29,9 @@ uses
   LayoutMappingSync,
   BackupManager,
   LayoutEditorSettings,
+  CharacterAssignment,
+  UnicodeCharacterCatalog,
+  fraCharacterHelper,
   EditorTheme,
   VittixKeyboardView,
   Vcl.ToolWin,
@@ -208,6 +211,7 @@ type
     destructor Destroy; override;
   private
     FSelectedKeyboardKey: string;
+    FCharacterHelper: TfraCharacterHelper;
 
     // The model name each visible grid row is responsible for. Empty means the
     // row is new.  These arrays are what stops a filtered grid from deleting
@@ -240,6 +244,11 @@ type
     FUndoStack: TStack<string>;
     FRedoStack: TStack<string>;
     FIsModified: Boolean;
+    procedure InitializeCharacterHelper;
+    procedure RefreshCharacterHelper;
+    procedure CharacterHelperAssign(Sender: TObject; const KeyName, OutputText: string);
+    procedure KeyboardShiftChange(Sender: TObject);
+    procedure KeyboardKeyDoubleClick(Sender: TObject; const KeyName, CurrentGlyph: string);
     procedure LoadLayoutFromCommandLine;
     procedure OpenLayoutFile(const FileName: string);
     procedure UpdateWindowCaption;
@@ -310,7 +319,7 @@ type
     procedure miPasteClick(Sender: TObject);
     procedure miValidateClick(Sender: TObject);
     procedure ShowValidationErrors(const Errors: TValidationErrors);
-    procedure SyncUIToModel;
+    procedure SyncUIToModel(RecordUndo: Boolean = True);
     procedure SaveUIToLayout;
     procedure RefreshKeyboardView;
     procedure ClearLayout;
@@ -354,6 +363,19 @@ const
 procedure EnableGridEditing(Grid: TStringGrid);
 begin
   Grid.Options := Grid.Options + [goEditing, goAlwaysShowEditor, goTabs];
+end;
+
+procedure ClearMappingRows(Grid: TStringGrid);
+var
+  Col: Integer;
+begin
+  // VCL lowers FixedRows when RowCount is reduced to one. Keeping a blank
+  // data row prevents the header from becoming an editable mapping during
+  // filtered sync (for example, "Key" -> "Glyph" in an empty Direct grid).
+  Grid.RowCount := 2;
+  Grid.FixedRows := 1;
+  for Col := 0 to Grid.ColCount - 1 do
+    Grid.Cells[Col, 1] := '';
 end;
 
 function AskSaveChanges(AOwner: TComponent): Integer;
@@ -466,6 +488,7 @@ end;
 
 procedure TfrmEditorMain.FormCreate(Sender: TObject);
 begin
+  InitializeCharacterHelper;
   // One token set for the whole window. Everything the form shows is assigned
   // from EditorTheme, so the palette can be changed in one file.
   ApplyEditorTheme(Self, EditorThemeDefault);
@@ -526,7 +549,9 @@ begin
   btnInspectorClear.OnClick := btnInspectorClearClick;
   btnInspectorAdd.OnClick := btnInspectorAddClick;
   vkvKeyboard.OnKeySelect := vkvKeyboardKeySelect;
+  vkvKeyboard.OnKeyDoubleClick := KeyboardKeyDoubleClick;
   vkvKeyboard.OnKeyAssign := vkvKeyboardKeyAssign;
+  vkvKeyboard.OnShiftChange := KeyboardShiftChange;
   // The inspector is the only editing surface, so keyboard selection needs no
   // separate wiring: vkvKeyboardKeySelect loads the inspector directly.
   // The Add buttons live in the DFM and are anchored to the right edge of their
@@ -630,6 +655,7 @@ begin
   FPreviewTimer.OnTimer := PreviewTimerTick;
 
   LoadLayoutFromCommandLine;
+  RefreshCharacterHelper;
   UpdateEmptyState;
 end;
 procedure TfrmEditorMain.ComboBoxScriptChange(Sender: TObject);
@@ -637,6 +663,7 @@ begin
   if Assigned(FLayout) then
   begin
     FLayout.Script := ComboBoxScript.Text;
+    RefreshCharacterHelper;
     UpdateLayoutPreview;
   end;
 end;
@@ -733,7 +760,7 @@ type
 function ControlHasSurface(AControl: TControl): Boolean;
 begin
   Result := (AControl is TPanel) or (AControl is TScrollBox) or
-    (AControl is TTabSheet) or (AControl is TStringGrid) or
+    (AControl is TTabSheet) or (AControl is TDrawGrid) or
     (AControl is TEdit) or (AControl is TComboBox);
 end;
 
@@ -923,6 +950,8 @@ begin
   UpdateLayoutPreview;
 end;
 procedure TfrmEditorMain.btnNewLayoutClick(Sender: TObject);
+var
+  LayoutGuid: TGUID;
 begin
   if not ConfirmDiscardChanges then
     Exit;
@@ -930,6 +959,12 @@ begin
   PushUndo;
   FreeAndNil(FLayout);
   FLayout := TKeyboardLayout.Create;
+  CreateGUID(LayoutGuid);
+  FLayout.LayoutID := 'custom-' + GUIDToString(LayoutGuid);
+  FLayout.Encoding := 'unicode';
+  FLayout.LayoutType := 'standard';
+  FLayout.Script := 'Gujarati';
+  FLayout.FontFamily := 'Nirmala UI';
   FCurrentFileName := '';
   edtLayoutName.Text := '';
   ComboBoxFonts.ItemIndex := -1;
@@ -1019,6 +1054,7 @@ begin
   vkvKeyboard.GlyphFontName := '';
   edtInspectorKey.Clear;
   edtInspectorValue.Clear;
+  RefreshCharacterHelper;
   UpdateLayoutPreview;
 end;
 
@@ -1317,6 +1353,7 @@ end;
 
 procedure TfrmEditorMain.LoadLayoutToUI;
 begin
+  FSelectedKeyboardKey := '';
   // The virtual keyboard on the Keyboard tab renders this layout. This used to
   // be assigned from the preview builder, which meant the Keyboard tab only
   // worked as a side effect of the Preview tab.
@@ -1803,7 +1840,7 @@ begin
   grdDirect.Cells[1, 0] := 'Glyph';
   grdDirect.Cells[2, 0] := 'Class';
   grdDirect.Cells[3, 0] := 'Preview';
-  grdDirect.RowCount := 1;
+  ClearMappingRows(grdDirect);
   FDirectOwned := nil;
 
   if FLayout = nil then
@@ -1856,7 +1893,7 @@ begin
   grdPostbase.Cells[0, 0] := 'Key';
   grdPostbase.Cells[1, 0] := 'Glyph';
   grdPostbase.Cells[2, 0] := 'Preview';
-  grdPostbase.RowCount := 1;
+  ClearMappingRows(grdPostbase);
   FPostbaseOwned := nil;
 
   if FLayout = nil then
@@ -1903,7 +1940,7 @@ begin
   grdSequences.Cells[0, 0] := 'Keys';
   grdSequences.Cells[1, 0] := 'Output';
   grdSequences.Cells[2, 0] := 'Preview';
-  grdSequences.RowCount := 1;
+  ClearMappingRows(grdSequences);
   FSequencesOwned := nil;
 
   if FLayout = nil then
@@ -1950,7 +1987,7 @@ begin
   grdPrebase.Cells[0, 0] := 'Key';
   grdPrebase.Cells[1, 0] := 'Glyph';
   grdPrebase.Cells[2, 0] := 'Preview';
-  grdPrebase.RowCount := 1;
+  ClearMappingRows(grdPrebase);
   FPrebaseOwned := nil;
 
   if FLayout = nil then
@@ -1998,7 +2035,7 @@ begin
   grdModifiers.Cells[1, 0] := 'Key';
   grdModifiers.Cells[2, 0] := 'Glyph';
   grdModifiers.Cells[3, 0] := 'Preview';
-  grdModifiers.RowCount := 1;
+  ClearMappingRows(grdModifiers);
   FModifiersOwned := nil;
 
   if FLayout = nil then
@@ -2400,7 +2437,7 @@ begin
   );
 end;
 
-procedure TfrmEditorMain.SyncUIToModel;
+procedure TfrmEditorMain.SyncUIToModel(RecordUndo: Boolean);
 var
   R: Integer;
   Key, Glyph: string;
@@ -2415,7 +2452,8 @@ begin
   // The redefinition index describes the model, so it is stale from here on.
   FRedefinitionsDirty := True;
 
-  PushUndo;
+  if RecordUndo then
+    PushUndo;
 
   FLayout.Name := edtLayoutName.Text;
   FLayout.FontFamily := ComboBoxFonts.Text;
@@ -2508,6 +2546,7 @@ begin
     vkvKeyboard.GlyphFontName := '';
 
   vkvKeyboard.Invalidate;
+  RefreshCharacterHelper;
 end;
 
 procedure TfrmEditorMain.ComboBox1Change(Sender: TObject);
@@ -2560,31 +2599,52 @@ end;
 procedure TfrmEditorMain.vkvKeyboardKeySelect(Sender: TObject; const KeyName, CurrentGlyph: string);
 var
   Row: Integer;
+  MappingKey: string;
 begin
-  FSelectedKeyboardKey := KeyName;
+  MappingKey := vkvKeyboard.MappingKeyName(KeyName);
+  FSelectedKeyboardKey := MappingKey;
+  RefreshCharacterHelper;
 
   // The inspector is the single editing surface now, so the keyboard selection
   // loads into it instead of into a second set of controls.
-  edtInspectorKey.Text := KeyName;
+  edtInspectorKey.Text := MappingKey;
   edtInspectorValue.Text := CurrentGlyph;
 
-  Row := FindRowByKey(grdDirect, KeyName);
+  Row := FindRowByKey(grdDirect, MappingKey);
   if Row >= 0 then
     SelectGridRow(grdDirect, Row)
   else
   begin
-    var Resolved := TLayoutResolver.Resolve(FLayout, KeyName);
+    var Resolved := TLayoutResolver.Resolve(FLayout, MappingKey);
     if Resolved.Found then
       lblDiagInfo.Caption := Format(
         'Keyboard: %s resolves from %s. Enter a value here and Apply to override it.',
-        [KeyName, Resolved.SourceLabel])
+        [MappingKey, Resolved.SourceLabel])
     else
       lblDiagInfo.Caption := Format(
-        'Keyboard: %s is unmapped. Enter a value and press Apply.', [KeyName]);
+        'Keyboard: %s is unmapped. Enter a value and press Apply.', [MappingKey]);
   end;
 
   edtInspectorValue.SetFocus;
   edtInspectorValue.SelectAll;
+end;
+
+procedure TfrmEditorMain.KeyboardShiftChange(Sender: TObject);
+begin
+  FSelectedKeyboardKey := '';
+  if Length(vkvKeyboard.SelectedKey) = 1 then
+    FSelectedKeyboardKey := vkvKeyboard.MappingKeyName(vkvKeyboard.SelectedKey);
+  edtInspectorKey.Text := FSelectedKeyboardKey;
+  edtInspectorValue.Text := TLayoutResolver.GlyphFor(FLayout, FSelectedKeyboardKey);
+  RefreshCharacterHelper;
+end;
+
+procedure TfrmEditorMain.KeyboardKeyDoubleClick(Sender: TObject;
+  const KeyName, CurrentGlyph: string);
+begin
+  FSelectedKeyboardKey := vkvKeyboard.MappingKeyName(KeyName);
+  RefreshCharacterHelper;
+  FCharacterHelper.PaletteDblClick(FCharacterHelper.grdPalette);
 end;
 
 // Fired by TVittixKeyboardView.AssignKey/ClearKey after it has already
@@ -2594,12 +2654,87 @@ end;
 procedure TfrmEditorMain.vkvKeyboardKeyAssign(Sender: TObject; const KeyName, NewGlyph: string);
 begin
   LoadDirect;
+  RefreshCharacterHelper;
   UpdateLayoutPreview;
 
   if NewGlyph <> '' then
     lblDiagInfo.Caption := Format('Direct: %s -> %s', [KeyName, NewGlyph])
   else
     lblDiagInfo.Caption := KeyName + ' cleared';
+end;
+
+procedure TfrmEditorMain.InitializeCharacterHelper;
+var
+  Splitter: TSplitter;
+begin
+  FCharacterHelper := TfraCharacterHelper.Create(Self);
+  FCharacterHelper.Name := 'CharacterHelper';
+  FCharacterHelper.Parent := tabKeyboard;
+  FCharacterHelper.ScaleForPPI(CurrentPPI);
+  FCharacterHelper.Height := MulDiv(338, CurrentPPI, 96);
+  FCharacterHelper.Constraints.MinHeight := MulDiv(338, CurrentPPI, 96);
+  FCharacterHelper.Align := alBottom;
+  FCharacterHelper.OnAssign := CharacterHelperAssign;
+  Splitter := TSplitter.Create(Self);
+  // TSplitter defaults to alLeft. Configure it before parenting, otherwise
+  // that alignment stretches its height to the whole tab before alBottom.
+  Splitter.Align := alBottom;
+  Splitter.Top := FCharacterHelper.Top - MulDiv(6, CurrentPPI, 96);
+  Splitter.Height := MulDiv(6, CurrentPPI, 96);
+  Splitter.Parent := tabKeyboard;
+  Splitter.MinSize := MulDiv(140, CurrentPPI, 96);
+  lblKeyboardHint.Caption := 'Select a helper character, then double-click a key to assign it.';
+end;
+
+procedure TfrmEditorMain.RefreshCharacterHelper;
+begin
+  if Assigned(FCharacterHelper) then
+    FCharacterHelper.RefreshContext(FLayout, FSelectedKeyboardKey);
+end;
+
+procedure TfrmEditorMain.CharacterHelperAssign(Sender: TObject;
+  const KeyName, OutputText: string);
+var
+  Existing: string;
+  Row: Integer;
+begin
+  try
+    ValidateCharacterAssignment(FLayout, KeyName, OutputText);
+  except
+    on E: EArgumentException do
+    begin
+      MessageDlg(E.Message, mtWarning, [mbOK], 0);
+      Exit;
+    end;
+  end;
+  if FLayout.DirectMap.TryGetValue(KeyName, Existing) then
+  begin
+    if Existing = OutputText then
+      Exit;
+    if MessageDlg(Format('Replace the Direct mapping for %s?'#13#10 +
+      '%s (%s)'#13#10 + 'with %s (%s)', [KeyName, Existing,
+      UnicodeCodePoints(Existing), OutputText, UnicodeCodePoints(OutputText)]),
+      mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+      Exit;
+  end;
+
+  // Finish any pending metadata/grid edit before taking this action's own
+  // snapshot. Palette clicks are discrete undo steps, never typing bursts.
+  SyncUIToModel(False);
+  FLastUndoTick := 0;
+  PushUndo;
+  AssignCharacterOutput(FLayout, KeyName, OutputText);
+  FLastUndoTick := 0;
+  FRedefinitionsDirty := True;
+  LoadDirect;
+  RefreshKeyboardView;
+  UpdateLayoutPreview;
+  Row := FindRowByKey(grdDirect, KeyName);
+  if Row >= 0 then
+    SelectGridRow(grdDirect, Row);
+  edtInspectorKey.Text := KeyName;
+  edtInspectorValue.Text := OutputText;
+  lblDiagInfo.Caption := Format('Direct: %s -> %s', [KeyName, OutputText]);
 end;
 
 

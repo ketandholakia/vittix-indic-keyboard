@@ -244,11 +244,11 @@ begin
       TControlSurfaceAccess(Ctl).Color := Theme.Canvas
     else if Ctl is TPageControl then
       TPageControl(Ctl).Font.Color := Theme.Text
-    else if Ctl is TStringGrid then
+    else if Ctl is TDrawGrid then
     begin
-      TStringGrid(Ctl).Color := Theme.Canvas;
-      TStringGrid(Ctl).FixedColor := Theme.Surface;
-      TStringGrid(Ctl).Font.Color := Theme.Text;
+      TDrawGrid(Ctl).Color := Theme.Canvas;
+      TDrawGrid(Ctl).FixedColor := Theme.Surface;
+      TDrawGrid(Ctl).Font.Color := Theme.Text;
     end
     else if Ctl is TStatusBar then
     begin

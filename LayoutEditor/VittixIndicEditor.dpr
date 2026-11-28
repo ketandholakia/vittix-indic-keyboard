@@ -22,10 +22,14 @@ uses
 
   // ---- UI helpers ----
   VittixKeyboardView in '..\Shared\VittixKeyboardView.pas',
+  fraCharacterHelper in 'UI\fraCharacterHelper.pas' {fraCharacterHelper: TFrame},
 
   // ---- Utils ----
   BackupManager in 'Utils\BackupManager.pas',
   LayoutMappingSync in 'Utils\LayoutMappingSync.pas',
+  UnicodeCharacterCatalog in 'Utils\UnicodeCharacterCatalog.pas',
+  CharacterComposer in 'Utils\CharacterComposer.pas',
+  CharacterAssignment in 'Utils\CharacterAssignment.pas',
   LayoutEditorSettings in 'Utils\LayoutEditorSettings.pas';
 
 {$R *.res}

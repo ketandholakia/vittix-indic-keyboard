@@ -135,6 +135,13 @@
         <DCCReference Include="..\Keyboard\Layout\LayoutLoader.pas"/>
         <DCCReference Include="..\Shared\LayoutResolver.pas"/>
         <DCCReference Include="UI\EditorTheme.pas"/>
+        <DCCReference Include="UI\fraCharacterHelper.pas">
+            <Form>fraCharacterHelper</Form>
+            <FormType>dfm</FormType>
+        </DCCReference>
+        <DCCReference Include="Utils\UnicodeCharacterCatalog.pas"/>
+        <DCCReference Include="Utils\CharacterComposer.pas"/>
+        <DCCReference Include="Utils\CharacterAssignment.pas"/>
         <DCCReference Include="..\Shared\LayoutJson.pas"/>
         <DCCReference Include="..\Shared\LayoutValidation.pas"/>
         <DCCReference Include="..\Shared\VittixKeyboardView.pas"/>

@@ -106,7 +106,9 @@ type
     FHits: TArray<TKeyboardKeyHit>;
     FRows: TArray<TKeyRowDef>;
     FOnKeySelect: TVittixKeySelectEvent;
+    FOnKeyDoubleClick: TVittixKeySelectEvent;
     FOnKeyAssign: TVittixKeyAssignEvent;
+    FOnShiftChange: TNotifyEvent;
 
     procedure SetLayout(const Value: TKeyboardLayout);
     procedure SetSelectedKey(const Value: string);
@@ -152,6 +154,8 @@ type
     // Returns False and an empty Glyph if the key has no mapping at all.
     function  CurrentMapping(const KeyName: string;
                              out Glyph: string): Boolean;
+    // Physical letter captions stay uppercase; layout keys are case-sensitive.
+    function MappingKeyName(const PhysicalKeyName: string): string;
 
     // Writes (or overwrites) the Direct-map entry for KeyName and repaints.
     // Fires OnKeyAssign. Passing a whitespace-only Glyph clears the mapping.
@@ -195,8 +199,11 @@ type
 
     property OnKeySelect: TVittixKeySelectEvent
       read FOnKeySelect write FOnKeySelect;
+    property OnKeyDoubleClick: TVittixKeySelectEvent
+      read FOnKeyDoubleClick write FOnKeyDoubleClick;
     property OnKeyAssign: TVittixKeyAssignEvent
       read FOnKeyAssign write FOnKeyAssign;
+    property OnShiftChange: TNotifyEvent read FOnShiftChange write FOnShiftChange;
 
     // QW2: clicking a key normally focuses the control (editor inspector
     // workflow). The on-screen keyboard sets False so a click neither
@@ -542,6 +549,8 @@ begin
   begin
     FShiftState := Value;
     RebuildLayout;
+    if Assigned(FOnShiftChange) then
+      FOnShiftChange(Self);
   end;
 end;
 
@@ -883,6 +892,8 @@ begin
   Glyph := GetGlyphForKey(Hit.KeyName);
   if Assigned(FOnKeySelect) then
     FOnKeySelect(Self, Hit.KeyName, Glyph);
+  if (Button = mbLeft) and (ssDouble in Shift) and Assigned(FOnKeyDoubleClick) then
+    FOnKeyDoubleClick(Self, Hit.KeyName, Glyph);
 end;
 
 procedure TVittixKeyboardView.KeyDown(var Key: Word; Shift: TShiftState);
@@ -997,7 +1008,15 @@ function TVittixKeyboardView.GetGlyphForKey(const Key: string): string;
 begin
   // Resolution order lives in LayoutResolver so the editor, the on-screen
   // keyboard and this view can never disagree about what a key produces.
-  Result := TLayoutResolver.GlyphFor(FLayout, Key);
+  Result := TLayoutResolver.GlyphFor(FLayout, MappingKeyName(Key));
+end;
+
+function TVittixKeyboardView.MappingKeyName(const PhysicalKeyName: string): string;
+begin
+  Result := PhysicalKeyName;
+  if not FShiftState and (Length(Result) = 1) and
+    (Result[1] >= 'A') and (Result[1] <= 'Z') then
+    Result := LowerCase(Result);
 end;
 
 function TVittixKeyboardView.CurrentMapping(const KeyName: string;

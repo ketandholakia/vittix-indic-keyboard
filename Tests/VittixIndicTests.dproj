@@ -102,6 +102,19 @@
         <DCCReference Include="Tests.Shared.LayoutModel.pas"/>
         <DCCReference Include="..\LayoutEditor\Utils\LayoutMappingSync.pas"/>
         <DCCReference Include="Tests.LayoutEditor.MappingSync.pas"/>
+        <DCCReference Include="..\LayoutEditor\Utils\UnicodeCharacterCatalog.pas"/>
+        <DCCReference Include="..\LayoutEditor\Utils\CharacterComposer.pas"/>
+        <DCCReference Include="..\LayoutEditor\Utils\CharacterAssignment.pas"/>
+        <DCCReference Include="Tests.LayoutEditor.CharacterHelper.pas"/>
+        <DCCReference Include="..\LayoutEditor\UI\fraCharacterHelper.pas">
+            <Form>fraCharacterHelper</Form>
+        </DCCReference>
+        <DCCReference Include="..\LayoutEditor\Forms\frmEditorMain.pas">
+            <Form>frmEditorMain</Form>
+        </DCCReference>
+        <DCCReference Include="..\LayoutEditor\Utils\LayoutEditorSettings.pas"/>
+        <DCCReference Include="..\LayoutEditor\UI\EditorTheme.pas"/>
+        <DCCReference Include="..\Shared\VittixKeyboardView.pas"/>
         <DCCReference Include="Tests.Layouts.RealLayouts.pas"/>
         <DCCReference Include="Tests.Utils.Logger.pas"/>
         <DCCReference Include="Tests.Engine.PendingState.pas"/>
