@@ -4,6 +4,43 @@ Automated tests cannot reproduce real-hardware keyboard timing or how target
 applications consume injected input. Run this checklist on physical hardware
 before releases; each section maps to the change it guards.
 
+## Gujarati character helper
+
+1. Open a Gujarati Unicode layout and select **Keyboard**. Verify the keyboard,
+   palette, and composer remain readable at 100%, 150%, and 200% display scale.
+   Resize the window and the splitter between the keyboard and helper.
+2. Search for `U+0A95`, use `ક`, and add halant. Expect `ક્` and code points
+   `U+0A95 U+0ACD`. Append `ષ`; expect `ક્ષ` and three code points.
+3. Assign the output to an unmapped key; verify the keyboard and Direct grid
+   update immediately. Undo and redo; verify output and assignment coverage.
+   Make two assignments rapidly and undo each one separately.
+   Double-click a palette character and confirm it assigns that character
+   directly, even if a different composed output was previously previewed.
+   Without a selected key or matching character, double-click must not assign.
+   Select a helper character and double-click a keyboard key; expect the same
+   assignment and undo behavior. Double-clicking special keys must not assign.
+4. Replace a Direct mapping. Cancel the replacement notice and verify nothing
+   changes; accept it and verify the change survives save/reopen. Apply a Direct
+   search filter first and confirm mappings hidden by the filter survive.
+5. Toggle Shift and explicitly select the shifted key. Verify lowercase and
+   uppercase mapping names remain distinct. Test punctuation keys as well.
+6. Select an existing Prebase, Postbase, or modifier key. Expect an explanatory
+   message and disabled assignment, with the existing rule preserved.
+7. Select an isolated matra from the palette. Its dotted circle must not appear
+   in the stored output. Test a search with no results, every category, and
+   **Unassigned only**. Toggle high contrast and check palette readability.
+8. Open a legacy layout and a non-Gujarati layout. Expect the helper to be
+   disabled, with the existing mapping grids still usable. Create a new layout;
+   expect Gujarati Unicode defaults and an active helper.
+9. Save a test layout and load it in the keyboard app. Type its ordinary,
+   half-consonant, and conjunct mappings into a Unicode text field. Confirm
+   emitted text matches the composer and auto-halant does not duplicate `્`.
+
+Automated coverage includes catalog completeness, VCL frame construction and
+filtering, composed output storage, class updates, contextual-key protection,
+serialization, and engine output/backspace behavior. Display-scale and real
+target-application checks above still require a desktop pass.
+
 ## Tab/Enter with a pending matra — output ORDER
 
 Guards: the hook consumes the physical Tab/Enter and re-injects it AFTER the

@@ -328,6 +328,49 @@ Editor fields map roughly as follows:
 - Sequences grid -> `sequences` (Read-only, deprecated)
 - Hotkey fields -> `properties.HotkeySwitch` and `properties.HotkeyAction`
 
+### Gujarati character helper
+
+The **Keyboard** tab includes an offline character helper below the visual
+keyboard. It contains all 91 assigned characters from the Gujarati Unicode
+block (Unicode 18.0.0), grouped into vowels, consonants, matras, signs, digits,
+and extended characters. Unassigned code points are omitted.
+
+1. Open a Gujarati layout with `encoding: "unicode"`, or choose **New**.
+   New layouts start as Gujarati Unicode with a generated layout ID and
+   Nirmala UI as the font; enter a layout name before saving.
+2. Click a printable key on the visual keyboard. Click its Shift key to
+   switch views, then select the shifted key to edit that mapping.
+3. Search by character, name, alias such as `halant`, or code point such as
+   `U+0A95`. Choose a category to narrow the palette.
+4. **Select a character tile, then double-click its destination keyboard key
+   to assign it.** Alternatively, select a key first and double-click the
+   character tile. Both gestures use the same replacement notice and undo
+   behavior as the Assign button. Without a selected key, double-clicking a
+   character tile only previews it.
+   To compose an output first, select a tile and click **Use character**.
+   **Append character** adds the selected character to the output instead.
+5. To build `ક્`, choose `ક` and click **Add halant / remove inherent vowel**.
+   To build `ક્ષ`, then select `ષ` and click **Append character**. The
+   Unicode sequence is shown beneath the output preview.
+6. Click **Assign direct output to ...**. Replacing an existing Direct
+   mapping shows its old and new output before confirmation. Each helper
+   assignment can be undone and redone separately.
+
+Tiles marked `*` have assignments in Direct, Prebase, Postbase, or executable
+Modifiers. **Unassigned only** filters those tiles out; composed outputs such
+as `ક્` have their own assignment status in the composer. Deprecated `sequences`
+do not count toward assignment coverage.
+
+The dotted circle used to display combining marks is a visual aid: selecting
+`◌િ` stores only `િ`. Half-forms and conjuncts are stored as Unicode character
+sequences; their appearance depends on the font and surrounding text.
+
+This version assigns **Direct outputs**. Keys already used by Prebase,
+Postbase, or Modifiers are protected: edit their behavior in the corresponding
+mapping tab or choose another key. The helper does not turn a character into
+a contextual typing rule. Legacy font encodings and other scripts continue
+to use the existing mapping grids.
+
 ## Rules and limitations
 
 - The root JSON must be an object.
