@@ -1,522 +1,214 @@
-# Vittix Indic Keyboard — Development Plan
+# Vittix Indic Keyboard — Development Plan (Cycle 2)
 
-**Plan date:** 2026-08-31  
-**Planning baseline:** `main` at `e02d12f`, including separately identified uncommitted work  
-**Target:** Stable, testable, installable Win32 release
+**Plan date:** 2026-11-28
+**Planning baseline:** `main` at `13914e8`, plus the uncommitted character-helper work inventoried in Phase 0
+**Predecessor:** [history/DEVELOPMENT_PLAN_2026-08-31.md](history/DEVELOPMENT_PLAN_2026-08-31.md) — its M0–M6 milestones are executed; surviving M7 material is absorbed here
+**Primary inputs:** the November 2026 full-project review (source document for this plan; archive it in Phase 1), [docs/RELEASE.md](RELEASE.md), [docs/SANDBOX_INSTALL_TEST_2026-11-22.md](SANDBOX_INSTALL_TEST_2026-11-22.md), [UI_UX_REVIEW_2026-09-16.md](../UI_UX_REVIEW_2026-09-16.md), [docs/hook-thread-design.md](hook-thread-design.md)
 
 ## 1. Objective
 
-Deliver a production-ready version of Vittix Indic Keyboard that:
+Take the keyboard from "verified prerelease quality" to a named, versioned first release, then close the known gaps in input fidelity (AltGr, app matching), maintainability (the two god-forms), and data organization (layout folders), and decide the product's next direction (depth vs. breadth) — without regressing the fail-open, deeply tested core.
 
-- Does not silently lose consumed user input.
-- Fails open when translation or input injection cannot complete safely.
-- Has automated coverage for the keyboard engine and configuration boundaries.
-- Uses a layout contract consistently across runtime, editor, validation, data, and documentation.
-- Persists settings and diagnostics for a standard non-administrator installation.
-- Can be built, tested, packaged, installed, upgraded, and uninstalled reproducibly.
+**Non-goals this cycle:** the dedicated hook thread (C1, trigger-contingent only) and multi-script expansion (Phase 6 records the decision only).
 
-This plan prioritizes stability and release engineering over new features.
+## 2. Working rules (carried over, still binding)
 
-## 2. Priority definitions
+1. One behavior change per focused commit; a regression test with every testable fix.
+2. No phase is complete until `verify.bat` is green end to end.
+3. Fail-open: any new hook-path behavior must degrade to native passthrough.
+4. Layout behavior belongs in layout data, not code; the engine ships generic, data-driven mechanisms.
+5. `layout_id` is the compatibility contract: IDs are never renamed; ID canonicalization is the alias map (established pattern).
+6. The source-controlled `layouts/` tree is authoritative; per-user seeded copies are reconciled, never blindly deleted.
 
-| Priority | Meaning |
-|---|---|
-| P0 | Required to prevent input loss or establish a trustworthy baseline |
-| P1 | Required for the first production release |
-| P2 | Important hardening or maintainability work after the release candidate |
-| P3 | Optional product enhancement |
+## 3. Where we are (verified 2026-11-28)
 
-## 3. Working rules
-
-1. Preserve and review the current uncommitted source changes before editing the same files.
-2. Make one behavior change per focused commit where practical.
-3. Add a regression test with every testable defect fix.
-4. Do not test core logic by installing a real global hook or sending real keystrokes.
-5. Build the keyboard, editor, and tests after shared-unit changes.
-6. Keep `FailsOnNoAsserts` enabled in DUnitX.
-7. Treat source-controlled `layouts` as the authoritative release layout set.
-8. Do not declare a phase complete until its acceptance criteria pass.
+- Deep automated coverage: 31 registered DUnitX units; sandbox install/upgrade/uninstall passed 22/22 checks; physical-PC typing confirmed.
+- The UI/UX review's editor P0s are closed per that document (E-01 filter-deletes-mappings via ownership-scoped `LayoutEditor/Utils/LayoutMappingSync.pas`; E-04 discard guard via `ConfirmDiscardChanges` covering New/Open/Import). They are **not yet pinned by named regression tests** — Phase 3 does that.
+- The exe version resource still reads `1.0.0.0` in **both** dproj configurations — never bumped; the installer derives `AppVersion` from it (`installer/InnoSetup.iss`).
+- `docs/RELEASE.md` documents signing, installer and verify but **has no source-zip step**; the `vittix-indic-keyboard.zip` produced so far was hand-built and shipped agent/tool files (`SOUL.md`, `IDENTITY.md`, `HEARTBEAT.md`, `USER.md`, `AGENTS.md`, `.openclaw/`, `.zcode/`, `.commandcode/`, `.agents/`, `__history/`, `*.identcache`, `*.local`) — even though `.gitignore` covers them.
+- `CHANGELOG.md` is a single ~30-entry `Unreleased` block, newest-first.
+- `layouts/` (21 files) is split `hindi/` (2) vs. `devnagari/` (7) with overlapping content; `gujarati/` (11) has four Remington variants; `custom/` (1) is the blank template. The `devnagari` folder name is referenced **only in tests** (TestCase paths, resolver tests) — production code and the installer copy the tree wholesale.
+- `frmTray.pas` is 1,706 lines; `frmEditorMain.pas` is 2,741 lines with 218 routines.
+- **In-flight, uncommitted:** the editor character-helper feature — `LayoutEditor/UI/fraCharacterHelper.pas/.dfm` (Gujarati character palette grid with search/category filters and an unassigned-only view, a composer with halant/append/remove, assignment events), new units `LayoutEditor/Utils/UnicodeCharacterCatalog.pas` (Gujarati-only catalog), `CharacterComposer.pas` (Gujarati halant composition), `CharacterAssignment.pas`, a 572-line test unit `Tests/Tests.LayoutEditor.CharacterHelper.pas`, plus integration edits in `frmEditorMain.pas`, `EditorTheme.pas`, both dpr/dproj files, `Shared/VittixKeyboardView.pas`, and both docs touched.
 
 ## 4. Milestone overview
 
-| Milestone | Priority | Depends on | Outcome |
-|---|---:|---|---|
-| M0 — Baseline and local-work reconciliation | P0 | None | Reproducible starting point |
-| M1 — Runtime correctness and fail-open hardening | P0 | M0 | No known silent input-loss path |
-| M2 — Core testability and regression suite | P0/P1 | M1 design | Deterministic automated core tests |
-| M3 — Layout contract alignment | P1 | M1, M2 | Runtime/editor/docs/layout agreement |
-| M4 — Persistence, logging, and lifecycle | P1 | M2 | Safe installed-user operation |
-| M5 — Packaging and release readiness | P1 | M1–M4 | Installable release candidate |
-| M6 — Automation and quality gates | P1/P2 | M2, M5 | One-command verification/release checks |
-| M7 — Post-release enhancements | P2/P3 | Production release | Product/editor improvements |
+| Phase | Theme | Priority | Effort | Depends on |
+|---|---|---:|---:|---|
+| P0 | Land the in-flight character helper | P0 | 0.5–1 d | — |
+| P1 | Cut the first versioned release (changelog, root tidy, packaging, D0) | P0 | 1–2 d | P0 |
+| P2 | AltGr layer (D1) + full-path app matching (D2) | P1 | 3–5 d | P1 |
+| P3 | Pin editor P0 fixes + decompose the two god-forms | P1 | 5–8 d | P1 (parallel to P2) |
+| P4 | Phonetic engine polish (D3, D4; schema 1.2 items) | P1 | 2–3 d | P2 |
+| P5 | Layout data consolidation + InScript verification (D5) | P1 | 2–4 d | P4 |
+| P6 | Depth-vs-breadth decision (D6) → next-cycle scope | P2 | 0.5 d | P5 |
+| C1–C3 | Contingent: hook thread, CI runner, standard-user/UAC test | P2/P3 | — | triggers |
 
-## 5. M0 — Baseline and local-work reconciliation
+Sequencing notes: P2 and P3 touch disjoint areas (hook/engine vs. editor) and can interleave across sessions. P2 and P4 both change the layout JSON contract — land **one** coordinated schema `1.2` bump, not two.
 
-**Priority:** P0  
-**Estimated effort:** 0.5–1 day
+## 5. Phase 0 — Land the in-flight character helper
 
-### M0.1 Capture the build and test baseline
+**Why:** the working tree carries a complete editor feature; nothing in this plan should build on a dirty tree, and the review's findings describe the state *including* this work.
 
-Build Debug/Win32 for:
+Tasks:
 
-- `Tests/VittixIndicTests.dproj`
-- `Keyboard/VittixIndicKeyboard.dproj`
-- `LayoutEditor/VittixIndicEditor.dproj`
+- Review the uncommitted diff as a whole (9 modified files, 6 new files per section 3); confirm the composer/catalog/assignment units are editor-only (no runtime-engine coupling).
+- Run the verify gate with the new test unit registered in `Tests/VittixIndicTests.dpr`/`.dproj` (32nd unit).
+- Confirm the touched docs (`docs/UserGuide_EN.md`, `docs/MANUAL_VERIFICATION.md`) describe the helper accurately, including the current Gujarati-only scope of the catalog (Phase 6 revisits per-script catalogs).
+- Commit in focused slices: (1) units + tests, (2) frame + editor integration, (3) docs.
 
-Run `build/Win32/VittixIndicTests.exe` and record test count, failures, and exit code.
+Acceptance:
 
-### M0.2 Review current uncommitted work
+- Verify gate green; clean tree; feature usable end to end in the editor (manual smoke per `docs/MANUAL_VERIFICATION.md`).
 
-Review the changes in:
+## 6. Phase 1 — Cut the first versioned release
 
-- `Keyboard/Forms/frmTray.pas`
-- `Keyboard/Layout/LayoutManager.pas`
-- `Shared/LayoutValidation.pas`
+**Why:** the product is verified but has never been versioned; the changelog, the root and the packaging all still carry working-session residue.
 
-Do not commit them unchanged. The layout manager implementation must first clear errors on reload and correctly report an all-invalid directory.
+### 1.1 Resolve D0 — the version number
 
-### M0.3 Reconcile layout inventory
+The exe version resource has said `1.0.0.0` since the first build, and every distributed prerelease carries that number. The review's suggestion of `0.1.0` is therefore a **numeric downgrade** for anyone upgrading. **Recommendation: cut `1.0.0`.** Alternative: accept `0.1.0` with an explicit note in the release record that the prerelease `1.0.0.0` is superseded (acceptable only while no prerelease has gone beyond your own machines).
 
-Compare `layouts` with `build/Win32/layouts` and classify every generated-only layout as one of:
+### 1.2 Version the changelog
 
-- Required production layout: add it to source control.
-- Fixture/sample only: move it to an explicit sample/test location.
-- Obsolete: exclude it from releases.
+- Convert the `Unreleased` block into a dated `[1.0.0] – 2026-11-xx` section, restructured as Added / Changed / Fixed with **one line per entry**.
+- Archive the verbose originals to `docs/history/changelog-unreleased-full.md` so no detail is lost (git history also preserves them).
 
-### M0 acceptance criteria
+### 1.3 Root tidy
 
-- All three baseline build results are documented.
-- The current test executable has been run and its exit code captured.
-- Existing local changes are preserved and understood.
-- Every release layout has an identified authoritative source.
+- `git mv` to `docs/history/`: `PHASE1_…md` through `PHASE6_…md`, `AUDIT_REPORT_2026-08-31.md`, `UI_UX_REVIEW_2026-09-16.md`, `docs/CODEBASE_ANALYSIS.md` (2026-08-31), and the November 2026 project review (check it in as the source document of this plan, e.g. `docs/history/CODEBASE_ANALYSIS_2026-11.md`).
+- Audit `tmp/`, `projects/`, `ui-ux-proposal/`, `build/` for tracked files that are not product files; untrack or ignore what is local only. Delete the stale hand-built `vittix-indic-keyboard.zip` from the working tree (it is a regenerable artifact).
 
-## 6. M1 — Runtime correctness and fail-open hardening
+### 1.4 Packaging
 
-**Priority:** P0  
-**Estimated effort:** 2–4 days  
-**Dependency:** M0
+- Replace the hand-built zip with a **tracked-files-only** recipe in `docs/RELEASE.md`, e.g. `git archive --format=zip -o vittix-indic-keyboard-<version>-src.zip HEAD` — this excludes the agent/tool files **by construction** (they are already gitignored) instead of by remembering an exclude list.
+- Verify the produced zip by listing it: no `*.md` beyond product docs, no `__history/`, no `*.identcache`, no `*.local`, no nested zip.
 
-### M1.1 Fix pending-state control-key behavior
+### 1.5 Version bump and release verification
 
-Define a single engine policy for committing or cancelling consumed pending state. At minimum, handle pending prebase/reph followed by:
+- Set the chosen version in **both** `VerInfo_Keys` configurations of `Keyboard/VittixIndicKeyboard.dproj` (and the editor project); the installer already reads it from the built exe — single source stays intact.
+- Tag `v1.0.0`; run the full gate: `verify.bat`, then the sandbox install/upgrade/uninstall procedure of `docs/SANDBOX_INSTALL_TEST_2026-11-22.md`, recording a dated release record in `docs/history/`.
 
-- Direct mapping
-- Postbase mapping
-- Halant
-- Literal/Space
-- Tab
-- Enter
-- Backspace
-- Engine disable
-- Layout switch
+Acceptance:
 
-Recommended behavior: flush already-consumed visible input before committing Tab or Enter; Backspace may cancel one pending state without emitting it because the user explicitly requested deletion.
+- CHANGELOG has a versioned section; root contains only product files; the source zip is reproducible from one documented command and contains zero agent files; sandbox upgrade from the last prerelease passes with the user's layouts intact; tag exists.
 
-### M1.2 Harden `SendInput` result handling
+## 7. Phase 2 — Input fidelity: AltGr and app matching
 
-Wrap the Win32 call behind an injectable function or interface.
+**Why:** AltGr arrives as Ctrl+Alt and today always passes through, so layouts that put glyphs on the AltGr layer (common in legacy Indic font layouts) simply cannot express them. App matching by file name lets a renamed executable into the allow list.
 
-Requirements:
+### 2.1 D1 — AltGr: implement an opt-in per-layout layer (recommended)
 
-- Compare the result with the exact requested input count.
-- Treat partial insertion as failure.
-- Aggregate down/up results for a logical operation.
-- Never allow a later successful sub-call to conceal an earlier failure.
-- Log only the transition into failed state to prevent flooding.
-- Recover only through an explicit reset, such as engine toggle or layout activation.
+Design constraints:
 
-### M1.3 Correct layout-manager error collection
+- **Opt-in:** a layout declaring an `altgr` mapping section (schema 1.2) activates layer resolution; layouts without it behave exactly as today.
+- **Detection heuristic:** treat Ctrl+Alt as AltGr only when the physical Alt is the **right** Alt (`VK_RMENU`); LeftAlt+Ctrl stays a shortcut and passes through. Windows reports AltGr exactly as Ctrl+Alt — RAlt is the only reliable discriminator; document that genuine Ctrl+RAlt app shortcuts will be intercepted for keys the layout maps, which is why the feature is opt-in.
+- **Fail-open:** Ctrl+Alt on a mapped key with no AltGr entry for it → native passthrough.
+- Validator: warn on an `altgr` section under a pre-1.2 declared version; editor round-trips the section (same grid pattern as Direct), and the on-screen keyboard renders it on demand.
+- Tests: hook-policy branch tests (RAlt vs LAlt vs no opt-in), engine tests for AltGr mappings, validation tests.
 
-Update the local `LoadErrors` work so initialization:
+*Fallback decision:* if you prefer documenting over implementing, add an explicit Limitations section to README/UserGuide instead — but note this leaves legacy-layout glyphs permanently untypable, which is a layout-engine gap, not a nicety.
 
-1. Clears layouts, active layout, and prior load errors.
-2. Distinguishes a missing directory from an empty directory.
-3. Captures malformed file errors.
-4. Captures duplicate layout-ID conflicts consistently.
-5. Loads valid files when invalid files are also present.
-6. Raises an all-invalid error containing a representative cause.
-7. Never labels an all-invalid directory as an empty directory.
+### 2.2 D2 — Optional full-path app matching
 
-Replace an unbounded startup message box with a short summary plus a bounded detail mechanism or log reference.
+- Settings: `[General] MatchMode=filename|fullpath`, default `filename` (fully backward compatible); the tray Settings dialog exposes it next to the allowed-apps list.
+- Hook: full-path mode compares the resolved foreground exe path case-insensitively.
+- Document the security trade-off (filename match is defeated by a renamed executable).
+- Tests: ProcessFilter in both modes, settings round-trip.
 
-### M1.4 Add nil safety to on-screen keyboard loading
+Acceptance:
 
-Make `frmOnScreenKeyboard.LoadLayout(nil)` clear or disable the view safely rather than dereferencing the layout.
+- All new behavior opt-in or default-preserving; tests green; UserGuide documents the AltGr heuristic and the matching modes.
 
-### M1 acceptance criteria
+## 8. Phase 3 — Editor correctness pinning + form decomposition
 
-- Regression tests cover every pending-state transition listed above.
-- Partial or failed injection always enters fail-open state.
-- A successful key-up cannot hide a failed key-down.
-- Layout-manager tests pass for missing, empty, valid, mixed, duplicate-ID, all-invalid, and repeated initialization cases.
-- All three Delphi projects compile.
-- All tests pass.
+**Why:** the review asks the old editor P0s be re-checked, and the two forms (1,706 + 2,741 lines) concentrate untestable logic even though the extraction pattern (LayoutReload, InjectionLatch, LayoutMappingSync) is proven.
 
-## 7. M2 — Core testability and regression suite
+Tasks:
 
-**Priority:** P0/P1  
-**Estimated effort:** 4–7 days  
-**Dependency:** M1 behavior decisions
+1. **Pin the closed P0s with named regression tests** (grep-able, in the spirit of the review's marker discipline): `E-01` a save with an active search filter must preserve every non-matching mapping (already ownership-scoped sync — test it directly against `LayoutMappingSync`); `E-04` New/Open/Import must prompt on a dirty model (`ConfirmDiscardChanges`); sweep the remaining editor P0s (E-02 coalescing, E-03 DPI buttons, E-05 high contrast) and give each a test or a one-line note why it is not unit-testable (visual-only).
+2. **Extract undo/redo** (the coalescing history inline in `frmEditorMain.pas`) into `LayoutEditor/Utils/EditorHistory.pas` + tests. Characterization tests first; no behavior change.
+3. **Extract context-menu/command handling** into a dispatcher unit + tests.
+4. **Continue tray extraction** along the established pattern: whatever remains in `frmTray.pas` that is policy, not UI.
 
-### M2.1 Extract a testable engine output boundary
+Targets: `frmEditorMain.pas` under ~1,200 lines, `frmTray.pas` under ~1,000, one extraction per commit.
 
-Keep the existing engine entry point if useful, but route emitted operations through an abstraction. Tests must capture actions such as:
+Acceptance:
 
-- Emit Unicode text
-- Emit virtual key
-- Emit backspace
-- Reset/commit state
+- The two P0 regression tests exist and stay green; extracted units have dedicated test files; verify gate green; line targets met.
 
-No test should type into the developer’s foreground application.
+## 9. Phase 4 — Phonetic engine polish
 
-### M2.2 Extract hook-policy dependencies
+**Why:** three review findings: no Baraha-style repeat-for-long-vowel, an undocumented Backspace-after-absorption behavior, and behavior metadata that is partly executable and partly silently ignored.
 
-Introduce narrow replaceable boundaries for:
+Tasks:
 
-- Foreground process name lookup
-- Physical modifier state
-- Unicode key conversion where practical
-- Input injection status
+1. **D4 — repeat-key long vowel (recommended: implement, data-driven):** in a phonetic layout that declares `inherent_vowel_key`, a second press of that key immediately after the absorbed one emits the long-vowel matra (`ka` → क, `kaa` → का). Strict opt-in via a layout property; tests must cover the cluster interactions (after halant, after a matra where the cluster is already closed, capital variants stay standalone).
+2. **D3 — Backspace after inherent-vowel absorption (recommended: keep and document):** after `ka` → क, Backspace deletes the क. This matches what the user sees (the displayed unit *is* the consonant). Pin with a test and document in UserGuide; revisit only on user feedback.
+3. **Behavior metadata audit:** enumerate every layout metadata field; classify executable vs. advisory; publish the classification as a UserGuide table. The validator warns when a layout relies on a field the engine ignores (the reph `move_to_cluster_start` tag already got this treatment — extend the same discipline everywhere).
 
-Separate the decision “consume or pass through” from actual `CallNextHookEx` invocation so the policy can be unit tested.
+Acceptance:
 
-### M2.3 Make settings paths injectable
+- Schema 1.2 (AltGr + repeat-key properties, one coordinated bump) accepted by validator/editor/runtime; phonetic tests cover the new paths; UserGuide carries the metadata table.
 
-Allow tests to construct `TAppSettings` with a temporary INI path or path provider. Avoid initialization-time writes to the real user profile during tests.
+## 10. Phase 5 — Layout data consolidation
 
-### M2.4 Add and register DUnitX fixtures
+**Why:** `hindi/` vs. `devnagari/` overlap, a misspelled folder name, filename↔ID drift (`shreelipi_0708.json` carries `shree_dev_0708`), unverified InScript claims, and no marking of which file is canonical.
 
-Add fixtures for:
+Tasks:
 
-- Engine state initialization/reset
-- Engine translation and pending state
-- Input injection result aggregation
-- Hotkey parsing
-- Process filtering
-- Settings defaults, save/load, and migration
-- Layout-manager behavior
+1. **Merge `layouts/hindi/` into `layouts/devnagari/`** (one folder per script; Hindi and future Marathi are both Devanagari-script). Verified during planning: production code has **no** folder-path references — only TestCase attributes and resolver tests, which are updated mechanically; confirm the installer copies the tree by wildcard.
+2. **Handle the per-user reconcile consequence** (the real risk): for an existing user, the old `hindi/…json` copy becomes an orphan (kept, logged) while the same layout seeds fresh under `devnagari/` — both load → duplicate-`layout_id` balloon at every startup. Extend the reconcile with a **superseded-orphan rule**: an orphan whose content hash equals a shipped file's hash (i.e., provably still an unmodified seed copy) is archived into `_backup` and then removed; user-modified orphans are never deleted. Tests in `Tests.Shared.LayoutsPathResolver.pas` cover: orphan-rename adoption, superseded-orphan archival, user-modified orphan kept.
+3. **D5 — filename↔ID drift: lint, don't rename, this cycle.** Add a validator warning when the file stem does not match its `layout_id`. Renaming shipped files later needs the same superseded-orphan machinery as 5.1 and is deferred with it (no churn mid-cycle).
+4. **Mark canonical vs. variant:** add `layouts/INDEX.md` naming each file's role (canonical, variant with a one-line differentiator for the four Gujarati Remingtons, unverified, template); regenerate the README inventory (it is generated from `layouts/**/*.json`).
+5. **Verify the InScript-labelled layouts** — `hindi/hindi_inscript.json`, `devnagari/Hindi_InScript_Traditional.json`, and `gujarati/gujarati_inscript.json` — against the official InScript chart (IS 13194). Correct them and mark them verified in INDEX.md, or relabel them as positional-unverified until then. Never call an unverified layout InScript in shipping docs.
+6. Document the `custom/` folder's role (the `press_custom_1` blank template) in the UserGuide.
 
-Repair or replace `Tests/Tests.Keyboard.ProcessFilter.pas`. Do not merely register it: it currently relies on private implementation state and its persistence case does not perform persistence.
+Acceptance:
 
-Update both:
+- One folder per script; tests updated and green; sandbox upgrade shows **no** duplicate-ID balloon for a seeded user (checked in the Phase 1 upgrade procedure, re-run here); README inventory matches disk; INDEX.md exists; InScript files verified or relabelled.
 
-- `Tests/VittixIndicTests.dpr`
-- `Tests/VittixIndicTests.dproj`
+## 11. Phase 6 — Depth vs. breadth (D6)
 
-### M2.5 Establish test naming and isolation rules
+**Why:** only Devanagari and Gujarati ship under a product named "Indic Keyboard"; Marathi rides Devanagari with no dedicated layouts.
 
-- Use `Given_When_Then` or the repository’s existing descriptive method style consistently.
-- Use a fresh layout/state object per test.
-- Use temporary directories with cleanup in `finally` or fixture teardown.
-- Restore any replaceable global callback after each test.
-- Do not depend on key enumeration order in dictionaries.
+**Recommendation: depth first.**
 
-### M2 acceptance criteria
+- **Marathi:** a Marathi layout set on the existing Devanagari engine — Marathi InScript differences, a Marathi Remington, and a Marathi phonetic. Largest Devanagari population after Hindi, and it reuses everything already built.
+- **Gujarati phonetic completeness:** close the remaining conjunct/vowel gaps surfaced while testing the character helper.
 
-- Engine tests run without installing a hook or invoking real `SendInput`.
-- Settings tests do not modify real application settings.
-- All fixture units are registered in the DPR and DPROJ.
-- Test failures produce a nonzero process exit code.
-- Tests pass repeatedly and independently.
-- Keyboard and editor still compile against the refactored shared/core units.
+Breadth (Bengali, Tamil, Telugu, …) becomes the next cycle's content, one script at a time, each shipping at least one phonetic and one typewriter layout. Prerequisite for breadth: the in-flight `UnicodeCharacterCatalog` is Gujarati-only — a per-script catalog design is needed first (fold this into the next plan).
 
-## 8. M3 — Layout contract alignment
+Task: record D6 in this plan's decision log with the chosen scope list for the next cycle; spin the next plan from it.
 
-**Priority:** P1  
-**Estimated effort:** 2–4 days  
-**Dependencies:** M1, M2
+## 12. Contingent workstreams (start on trigger, not before)
 
-### M3.1 Adopt a short-term sequence policy
+| ID | Item | Trigger | Notes |
+|---|---|---|---|
+| C1 | Dedicated hook thread (stage b) | A user reports typing stalls, **or** watchdog instrumentation shows restarts exceeding threshold in real use | First step is cheap **instrumentation**, not the refactor: count watchdog restarts per session and log callback duration. The design and rollout (incl. step #0, post the click-reset as a command) already exist in `docs/hook-thread-design.md`. Effort L when triggered. |
+| C2 | CI | You designate a Windows machine with the licensed Delphi toolchain | Self-hosted runner calling `verify.bat` on push, plus a scheduled full sandbox install test. Effort S–M to set up. |
+| C3 | Standard-user / UAC scenario | Any release cycle | The one sandbox run under a standard account failed to launch; the elevated-start scheduled task (`docs/ELEVATED_APPS.md`) may already fix it — retest, and add the scenario to `docs/MANUAL_VERIFICATION.md`. Effort S. |
 
-Recommended decision for the first production release:
+## 13. Decision log
 
-- Halant-based conjunct entry is supported.
-- Multi-key `sequences` are not executed by the runtime.
-- Existing sequence JSON is tolerated temporarily for backward compatibility.
-- Validator/editor display a clear deprecation warning.
-- Documentation does not instruct users to rely on sequences.
+| ID | Decision | Recommendation | Needed by |
+|---|---|---|---|
+| D0 | First release version | `1.0.0` (prereleases already report `1.0.0.0`; `0.1.0` is a numeric downgrade) | Phase 1 changelog cut |
+| D1 | AltGr | Implement opt-in per-layout layer (schema 1.2, RAlt heuristic); document as limitation only as a fallback | Phase 2 start |
+| D2 | Allowed-app matching | Add optional full-path mode, default stays filename | Phase 2 |
+| D3 | Backspace after inherent-vowel absorption | Keep current behavior (deletes the consonant glyph); document and pin with a test | Phase 4 |
+| D4 | Repeat-key long vowel | Implement, layout-data-driven, strict opt-in | Phase 4 |
+| D5 | Filename↔`layout_id` drift | Validator lint only this cycle; renames deferred with the superseded-orphan machinery | Phase 5 |
+| D6 | Depth vs. breadth | Depth first (Marathi + Gujarati phonetic completeness); breadth next cycle with per-script catalogs | End of Phase 5 |
 
-This avoids adding delayed prefix matching to the critical input path before release.
+## 14. Risks
 
-### M3.2 Align all components
+- **AltGr heuristic:** genuine Ctrl+RAlt app shortcuts get intercepted for keys an opted-in layout maps. Mitigation: per-layout opt-in and native passthrough on unmapped keys.
+- **Folder merge duplicates:** without the superseded-orphan rule every upgrading user sees duplicate-ID warnings. Mitigation: rule 5.2 with tests, verified in the sandbox upgrade run.
+- **Decomposition regressions:** characterization tests before each extraction; one extraction per commit; verify gate after each.
+- **Changelog trimming loses detail:** verbose originals archived to `docs/history/` (and in git history).
+- **Schema churn:** two schema changes (AltGr, repeat-key) land as one `1.2` bump to avoid a mid-cycle double migration.
 
-Update consistently:
+## 15. When this plan is done
 
-- `Shared/LayoutModel.pas` comments and compatibility contract
-- `Shared/LayoutValidation.pas`
-- Layout editor sequence UI
-- `docs/UserGuide_EN.md`
-- Production layout JSON
-- Real-layout tests
-
-Decide whether the editor hides sequence editing or shows it read-only/deprecated. It must not imply runtime support.
-
-### M3.3 Introduce layout format versioning
-
-Add a documented schema/version field with backward-compatible loading. Define required and optional fields and supported behavior for direct, prebase, postbase, modifiers, extra maps, properties, and deprecated sequences.
-
-### M3.4 Validate production layouts
-
-- Remove or complete `layouts/gujarati/gopika.json`.
-- Remove or complete `layouts/gujarati/shreelipi_0708.json`.
-- Confirm unique layout IDs.
-- Test-load every shipped layout.
-- Confirm halant/reph keys and representative mappings manually in intended applications.
-
-### M3 acceptance criteria
-
-- Runtime, editor, validator, layouts, and English documentation state the same sequence policy.
-- No shipped layout silently depends on an unsupported behavior.
-- Every shipped layout is non-empty, parses, and validates.
-- Every layout ID is unique.
-- Compatibility behavior is covered by tests.
-
-## 9. M4 — Persistence, logging, and lifecycle
-
-**Priority:** P1  
-**Estimated effort:** 3–5 days  
-**Dependency:** M2
-
-### M4.1 Use explicit application-data paths
-
-Resolve settings and logs through a Windows application-data known folder rather than inferring `%APPDATA%` from a home path.
-
-Recommended structure:
-
-```text
-%APPDATA%\Vittix\settings.ini
-%LOCALAPPDATA%\Vittix\Logs\vittix-keyboard.log
-```
-
-The exact roaming/local policy must be documented.
-
-### M4.2 Test legacy settings migration
-
-Cover:
-
-- No current or legacy file
-- Legacy file only
-- Current file already exists
-- Migration copy failure
-- Save and reload of every setting
-- Relative and absolute layout paths
-
-Never overwrite a current settings file with a legacy file.
-
-### M4.3 Add bounded logging
-
-- Create the log directory once.
-- Avoid open/close and `ForceDirectories` on every log message.
-- Rotate by size.
-- Retain a small documented number of generations.
-- Keep logger failure nonfatal.
-- Avoid routine per-keystroke logging.
-
-### M4.4 Complete whitelist management
-
-- Keep Settings as the authoritative arbitrary process editor.
-- Preserve current custom entries in tray menu behavior.
-- Permit removal and re-addition without manual INI editing.
-- Clearly warn when no effective target is enabled.
-- Document filename-only matching as non-security filtering.
-
-### M4.5 Review application lifecycle
-
-- Ensure hook removal and hotkey unregistration are idempotent.
-- Ensure active-layout and injection state reset together.
-- Add single-instance handling or document why multiple instances are supported.
-- Verify startup registration for paths containing spaces.
-
-### M4 acceptance criteria
-
-- Settings persist for a standard user when installed under `Program Files`.
-- Legacy settings migrate exactly once without data loss.
-- Logs are written to a user-writable directory and remain bounded.
-- Logger failures do not stop typing or application startup.
-- Custom whitelist entries can be added, removed, and restored through UI.
-- Shutdown leaves no registered hotkeys or hook owned by the process.
-
-## 10. M5 — Packaging and release readiness
-
-**Priority:** P1  
-**Estimated effort:** 3–6 days  
-**Dependencies:** M1–M4
-
-### M5.1 Complete repository-facing documents
-
-Populate `README.md` with:
-
-- Product purpose and screenshots if available
-- Supported Windows/Delphi versions
-- Build and test commands
-- Installation and configuration
-- Layout overview
-- Known limitations
-- Contribution and release guidance
-
-Select and populate `LICENSE.txt`. Do not publish a release until the license is explicit.
-
-### M5.2 Decide translation scope
-
-Either complete `docs/UserGuide_Gujarati.md` and `docs/UserGuide_Hindi.md`, or remove them from the first release and track translation as a later deliverable. Do not ship empty guides.
-
-### M5.3 Implement the Inno Setup installer
-
-Define:
-
-- Application identity and version
-- Win32 executable and layout payload
-- Optional layout editor component
-- Start-menu shortcut
-- Optional startup behavior coordinated with application settings
-- Upgrade behavior
-- Uninstall behavior
-- License and documentation inclusion
-
-### M5.4 Standardize version metadata
-
-Set matching product/file versions in keyboard, editor, installer, and release notes. Replace generic Delphi project metadata where appropriate.
-
-### M5.5 Validate installation scenarios
-
-Test on a clean standard-user account:
-
-1. Fresh install
-2. First startup
-3. Layout discovery
-4. Settings save/reload
-5. Start-with-Windows
-6. Upgrade with legacy settings
-7. Uninstall
-8. Reinstall
-
-Test representative targets, including an elevated target, and confirm injection failure causes native pass-through rather than missing input.
-
-### M5 acceptance criteria
-
-- Installer builds from source-controlled inputs without manual copying.
-- All payload layouts are non-empty and validated.
-- Standard-user install/configuration works under `Program Files`.
-- Version and license information are present and consistent.
-- Clean install, upgrade, and uninstall checklists pass.
-- Release notes identify supported behavior and known limitations.
-
-## 11. M6 — Automation and quality gates
-
-**Priority:** P1/P2  
-**Estimated effort:** 2–4 days  
-**Dependencies:** M2, M5
-
-### M6.1 Consolidate build scripts
-
-Create one root verification script that:
-
-1. Loads the Delphi environment.
-2. Builds the DUnitX runner.
-3. Runs tests and checks the exit code.
-4. Builds the keyboard.
-5. Builds the layout editor.
-6. Runs layout/release-file validation.
-7. Optionally builds the installer.
-
-Permit Delphi and MSBuild locations to be provided by environment variables, with Studio 23.0 defaults only when appropriate.
-
-### M6.2 Add release static checks
-
-Fail verification when:
-
-- A production layout or required document is empty.
-- A layout cannot parse or validate.
-- Layout IDs conflict.
-- An installer input is missing.
-- A required project does not build.
-- Tests fail or no tests execute.
-
-### M6.3 Add CI where licensing permits
-
-Use a Windows runner with an available Delphi toolchain. If hosted automation is not possible, document the exact local release procedure and archive its output for each release.
-
-### M6 acceptance criteria
-
-- A single command performs the complete verification pipeline.
-- Every failure returns a nonzero exit code.
-- Toolchain paths are configurable.
-- Release artifacts are derived only from source-controlled inputs.
-- The release checklist records the verification output.
-
-## 12. M7 — Post-release enhancements
-
-**Priority:** P2/P3  
-**Dependency:** First stable production release
-
-Candidate backlog, in recommended order:
-
-1. Layout editor search and filtering
-2. Backup restoration UI
-3. Undo/redo
-4. Live output preview using the pure engine layer
-5. Diagnostics panel with bounded recent events
-6. Import/export workflows
-7. Accessibility and high-contrast review
-8. Additional scripts backed by tested layouts
-9. User profiles
-10. Optional full-path process matching
-11. Hook performance profiling and foreground-process caching
-12. A separately specified sequence-prefix engine
-
-Sequence support must not be reintroduced without rules and tests for overlapping prefixes, fallback, timeout/commit, reph conflicts, Backspace, Enter/Tab, and layout switching.
-
-## 13. Validation commands
-
-Current repository scripts use Delphi Studio 23.0 and Win32. From the repository root:
-
-```bat
-build_tests.bat
-build\Win32\VittixIndicTests.exe
-build_test.bat
-build_editor.bat
-```
-
-Because the script names are ambiguous (`build_test.bat` builds the keyboard, while `build_tests.bat` builds tests), M6 should replace them with clearer names or a single verification entry point.
-
-For every implementation phase, also inspect:
-
-```bat
-git status --short
-git diff --check
-```
-
-Manual keyboard testing must be performed only after automated tests pass and should include Notepad, the primary target application, fast Shift typing, Ctrl/Alt/Win shortcuts, dead-key keyboard layouts, layout switching, and an elevated target.
-
-## 14. Release gate
-
-The first production release is ready only when all of the following are true:
-
-- [ ] Debug and Release Win32 builds succeed for tests, keyboard, and editor.
-- [ ] All DUnitX tests pass with a zero exit code.
-- [ ] Engine tests cover consumed pending-state transitions.
-- [ ] Injection tests cover zero and partial `SendInput` results.
-- [ ] No known path silently discards consumed input.
-- [ ] Layout reload/error classification tests pass.
-- [ ] Settings and logs work for a standard installed user.
-- [ ] Runtime, editor, validator, layouts, and docs agree on sequences.
-- [ ] Every shipped layout is non-empty, unique, parsed, and validated.
-- [ ] README, license, English guide, and installer are complete.
-- [ ] Product versions match across executable and installer metadata.
-- [ ] Fresh install, upgrade, startup, and uninstall tests pass.
-- [ ] Elevated-target injection failure demonstrably fails open.
-- [ ] Release artifacts are generated from a clean, identified commit.
-
-## 15. Immediate next sprint
-
-Recommended first sprint scope:
-
-1. **M0.1:** Run and record the current builds/tests.
-2. **M1.3:** Correct the uncommitted layout-error implementation.
-3. **M2.3:** Add an injectable settings path before writing settings tests.
-4. **M2.4:** Add real hotkey and layout-manager tests.
-5. **M2.1:** Introduce the engine output boundary.
-6. **M1.1:** Fix Tab/Enter pending-state behavior with regression tests.
-7. **M1.2:** Harden injection result aggregation with a fake API in tests.
-
-The sprint is complete when all three projects compile and the expanded DUnitX suite passes. Sequence/UI/packaging work should begin only after this correctness baseline is green.
+Every phase's acceptance criteria are met, `verify.bat` is green, a versioned release is tagged and packaged cleanly, the layout tree is consolidated and honestly labelled, and the next cycle's scope (per D6) is written down. Archive this plan to `docs/history/` dated, and write Cycle 3 from D6's outcome.
