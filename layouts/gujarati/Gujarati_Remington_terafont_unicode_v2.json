@@ -218,6 +218,11 @@
       "glyph": "્",
       "map_type": "join_next",
       "metadata": {}
+    },
+    "reph": {
+      "key": "'",
+      "glyph": "ર્",
+      "behavior": "move_to_cluster_start"
     }
   },
   "sequences": {

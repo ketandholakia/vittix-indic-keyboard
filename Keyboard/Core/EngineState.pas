@@ -11,6 +11,9 @@ const
   // oldest entries are dropped. Deep backspacing into text typed before the
   // window covered by the stack fails safe to single-unit deletion.
   MAX_EMITTED_UNITS = 256;
+  // Unicode syllable placement: an open syllable never needs more pieces than
+  // a long conjunct cluster plus its signs; past this it simply starts afresh.
+  MAX_SYLLABLE_PIECES = 16;
 
 type
   TEngineState = record
@@ -30,6 +33,16 @@ type
     // disable, layout switch, Tab/Enter, navigation/shortcut/foreground
     // resets, and injection failure. Bounded by MAX_EMITTED_UNITS.
     EmittedUnits: TArray<Integer>;
+    // Unicode syllable placement (encoding "unicode" layouts only): the
+    // emissions that make up the syllable currently being typed, oldest
+    // first. Each piece is exactly one emitted-length stack entry, so the
+    // pieces are always the TOP Length(SyllablePieces) entries of
+    // EmittedUnits. A reph moves in front of them and a sign that extends the
+    // cluster (्र, nukta, halant) re-places a pre-base matra behind them.
+    SyllablePieces: TArray<string>;
+    // True when the last piece is a pre-base matra the engine placed after
+    // its consonant (Remington order "ि + क" was stored as "क" + "ि").
+    PrebasePlaced: Boolean;
   end;
 
 procedure InitEngineState;
@@ -61,6 +74,8 @@ begin
   // Item 6: the emitted-length stack is part of the typing flow, so every
   // reset abandons it (the next Backspace then fails safe to one unit).
   gEngineState.EmittedUnits := nil;
+  gEngineState.SyllablePieces := nil;
+  gEngineState.PrebasePlaced := False;
 end;
 
 function EngineEnabled: Boolean;

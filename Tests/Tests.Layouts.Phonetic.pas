@@ -657,8 +657,10 @@ procedure TPhoneticLayoutTests.Reph_TaggedRules_InRealLayouts;
 var
   Layout: TKeyboardLayout;
 begin
-  // Both real reph rules carry the behavior tag; the pending/flush
-  // mechanics must be unchanged by the metadata-driven lookup.
+  // Both real reph rules carry the behavior tag. The legacy layout keeps the
+  // pending/flush mechanics (visual order); the Unicode layout now executes
+  // the tag: a reph typed after a consonant moves in front of it
+  // (Tests.Engine.UnicodePlacement covers the details).
   Layout := LayoutJson.LoadLayoutFromFile('layouts\devnagari\krutidev_010.json');
   try
     Assert.AreEqual('dZd', TypeSequence(Layout, 'kZk'),
@@ -669,8 +671,12 @@ begin
 
   Layout := LayoutJson.LoadLayoutFromFile('layouts\gujarati\remington.json');
   try
-    Assert.AreEqual('કર્દ', TypeSequence(Layout, 'kZd'),
-      'remington: reph flushes before the next consonant');
+    Assert.AreEqual('ર્કદ', TypeOnScreen(Layout, 'kZd'),
+      'remington (unicode): reph typed after a consonant moves to its start');
+    Assert.AreEqual('કર્દ', TypeOnScreen(Layout, 'kdZ'),
+      'remington (unicode): reph typed after the second consonant lands on it');
+    Assert.AreEqual('ર્કદ', TypeOnScreen(Layout, 'Zkd'),
+      'remington (unicode): reph typed first still goes before the next consonant');
   finally
     Layout.Free;
   end;

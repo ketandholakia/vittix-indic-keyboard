@@ -118,6 +118,7 @@
         <DCCReference Include="Tests.Layouts.RealLayouts.pas"/>
         <DCCReference Include="Tests.Utils.Logger.pas"/>
         <DCCReference Include="Tests.Engine.PendingState.pas"/>
+        <DCCReference Include="Tests.Engine.UnicodePlacement.pas"/>
         <DCCReference Include="Tests.Engine.OutputBoundary.pas"/>
         <DCCReference Include="Tests.Keyboard.HookPolicy.pas"/>
         <DCCReference Include="Tests.SettingsPath.pas"/>

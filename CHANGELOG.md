@@ -6,7 +6,10 @@ verbose pre-release log (everything below as it accumulated under
 
 ## [Unreleased]
 
-- (nothing yet)
+### Fixed
+
+- Unicode typewriter layouts now produce valid Unicode order: an i-matra typed before its consonant is placed after the consonant cluster (कि, स्थि, क्रि), and a reph typed after its syllable is moved to the syllable start (कर्म, र्मा). Previously they came out as िक and मर्. Legacy-font layouts are unchanged.
+- The ten Unicode Remington / KrutiDev / Terafont layouts declare their reph as a `move_to_cluster_start` modifier rule instead of a plain postbase string.
 
 ## [1.0.0] – 2026-11-28
 

@@ -202,6 +202,11 @@
       "key": "`",
       "glyph": "્",
       "behavior": "join_next"
+    },
+    "reph": {
+      "key": "R",
+      "glyph": "ર્",
+      "behavior": "move_to_cluster_start"
     }
   },
   "prebase": {
@@ -211,9 +216,7 @@
       "map_type": "prebase"
     }
   },
-  "postbase": {
-    "R": "ર્"
-  },
+  "postbase": {},
   "properties": {
     "inherent_vowel_key": "a"
   }

@@ -196,6 +196,335 @@ begin
 end;
 
 { --------------------------------------------------
+  Unicode syllable placement (layouts with "encoding": "unicode" only).
+
+  Legacy-font layouts store text in VISUAL order, so emitting a consumed
+  pre-base matra before the next glyph (FlushPendingPreludes) is right for
+  them. Unicode stores text in LOGICAL order: कि is क + ि and र्म is र + ् + म.
+  A typewriter (Remington / KrutiDev-style) layout is typed in visual order,
+  so for Unicode layouts the engine reorders:
+
+  - Pre-base matra (ि): typed before the consonant, it stays pending until the
+    next FULL consonant and is emitted right after it. Half-forms (glyphs that
+    end in a virama) pass while it waits, so ि + स् + थ gives स्थि. If the
+    cluster is then extended (्र, nukta, or a halant that turns the consonant
+    into a half-form) the placed matra is deleted and re-placed behind the
+    extension (or made pending again after a halant).
+  - Reph (a modifier rule tagged "move_to_cluster_start"): typed after the
+    syllable it belongs to, it is moved to the syllable's start by deleting
+    the syllable and retyping it as reph + syllable. With no syllable open it
+    stays pending and is put in front of the next consonant instead, so the
+    typed-first order keeps working.
+
+  The syllable is the run of emissions since its first consonant: consonants
+  continue it only after a half-form; vowel signs, nukta and halants extend
+  it; anything else closes it. Characters are recognised by their Unicode
+  block position (consonants, virama, nukta, combining signs), which is the
+  same across the Indic blocks U+0900..U+0DFF.
+-------------------------------------------------- }
+type
+  TUnicodeGlyphKind = (
+    ugBase,          // starts with a consonant, does not end in a virama
+    ugHalfForm,      // starts with a consonant, ends in a virama (म्)
+    ugContinuation,  // starts with a virama or nukta: extends the cluster (्र)
+    ugMark,          // starts with a vowel sign / anusvara / visarga
+    ugOther          // anything else: digits, punctuation, independent vowels
+  );
+
+function IsUnicodeLayout: Boolean;
+begin
+  Result := (ActiveLayout <> nil) and SameText(ActiveLayout.Encoding, 'unicode');
+end;
+
+function IndicOffset(C: Char; out AOffset: Integer): Boolean;
+begin
+  Result := (Ord(C) >= $0900) and (Ord(C) <= $0DFF);
+  if Result then
+    AOffset := Ord(C) and $7F
+  else
+    AOffset := -1;
+end;
+
+function IsViramaChar(C: Char): Boolean;
+var
+  Off: Integer;
+  ModRule: TKeyMapping;
+begin
+  if IndicOffset(C, Off) and (Off = $4D) then
+    Exit(True);
+  Result := (ActiveLayout <> nil) and
+    ActiveLayout.Modifiers.TryGetValue('halant', ModRule) and
+    (Length(ModRule.Glyph) = 1) and (ModRule.Glyph[1] = C);
+end;
+
+function IsNuktaChar(C: Char): Boolean;
+var
+  Off: Integer;
+begin
+  Result := IndicOffset(C, Off) and (Off = $3C);
+end;
+
+function IsIndicConsonantChar(C: Char): Boolean;
+var
+  Off: Integer;
+begin
+  Result := IndicOffset(C, Off) and
+    (((Off >= $15) and (Off <= $39)) or ((Off >= $58) and (Off <= $5F)) or
+     ((Ord(C) >= $0979) and (Ord(C) <= $097F)));
+end;
+
+function IsIndicCombiningMarkChar(C: Char): Boolean;
+var
+  Off: Integer;
+begin
+  Result := IndicOffset(C, Off) and
+    ((Off <= $03) or ((Off >= $3A) and (Off <= $4F) and (Off <> $3D)) or
+     ((Off >= $51) and (Off <= $57)) or (Off = $62) or (Off = $63));
+end;
+
+function EndsWithVirama(const AText: string): Boolean;
+begin
+  Result := (AText <> '') and IsViramaChar(AText[Length(AText)]);
+end;
+
+function ClassifyUnicodeGlyph(const AGlyph: string): TUnicodeGlyphKind;
+var
+  First: Char;
+begin
+  if AGlyph = '' then
+    Exit(ugOther);
+  First := AGlyph[1];
+  if IsViramaChar(First) or IsNuktaChar(First) then
+    Exit(ugContinuation);
+  if IsIndicConsonantChar(First) then
+  begin
+    if EndsWithVirama(AGlyph) then
+      Exit(ugHalfForm);
+    Exit(ugBase);
+  end;
+  if IsIndicCombiningMarkChar(First) then
+    Exit(ugMark);
+  Result := ugOther;
+end;
+
+procedure CloseSyllable;
+begin
+  gEngineState.SyllablePieces := nil;
+  gEngineState.PrebasePlaced := False;
+end;
+
+function SyllableOpen: Boolean;
+begin
+  Result := Length(gEngineState.SyllablePieces) > 0;
+end;
+
+function LastSyllablePiece: string;
+begin
+  if SyllableOpen then
+    Result := gEngineState.SyllablePieces[High(gEngineState.SyllablePieces)]
+  else
+    Result := '';
+end;
+
+// The pieces must be exactly the top entries of the emitted-length stack
+// before anything is deleted on their behalf. A mismatch (the bounded stack
+// dropped entries, or some emission bypassed the bookkeeping) closes the
+// syllable instead: no retyping is ever based on a guess.
+function SyllableAligned: Boolean;
+var
+  N, Base, I: Integer;
+begin
+  N := Length(gEngineState.SyllablePieces);
+  Base := Length(gEngineState.EmittedUnits) - N;
+  if (N = 0) or (Base < 0) then
+    Exit(False);
+  for I := 0 to N - 1 do
+    if gEngineState.EmittedUnits[Base + I] <>
+       Length(gEngineState.SyllablePieces[I]) then
+      Exit(False);
+  Result := True;
+end;
+
+// Emits one syllable piece (one emitted-length stack entry).
+function EmitPiece(const AText: string): TInjectionOutcome;
+begin
+  Result := EmitOutput(eoEmitText, AText);
+  if Result <> ioSuccess then
+    Exit;
+  if Length(gEngineState.SyllablePieces) >= MAX_SYLLABLE_PIECES then
+    CloseSyllable;
+  SetLength(gEngineState.SyllablePieces, Length(gEngineState.SyllablePieces) + 1);
+  gEngineState.SyllablePieces[High(gEngineState.SyllablePieces)] := AText;
+end;
+
+// Deletes the last ACount pieces from the screen (one backspace per UTF-16
+// unit) and from the bookkeeping. The caller has checked SyllableAligned.
+function RetractPieces(ACount: Integer): TInjectionOutcome;
+var
+  Units, I, Keep: Integer;
+begin
+  Keep := Length(gEngineState.SyllablePieces) - ACount;
+  Units := 0;
+  for I := Keep to High(gEngineState.SyllablePieces) do
+    Inc(Units, Length(gEngineState.SyllablePieces[I]));
+  SetLength(gEngineState.SyllablePieces, Keep);
+  SetLength(gEngineState.EmittedUnits, Length(gEngineState.EmittedUnits) - ACount);
+  if Units = 1 then
+    Result := EmitOutput(eoEmitBackspace, '')
+  else
+    Result := EmitOutput(eoEmitBackspace, IntToStr(Units));
+end;
+
+// Commits pending prelude glyphs the historical way (before the glyph that
+// follows). Those glyphs are not syllable pieces, so the syllable closes.
+procedure FlushPendingPreludesClosing(var AOutcome: TInjectionOutcome);
+begin
+  if gEngineState.PendingReph or (gEngineState.PendingPrebase <> '') then
+  begin
+    CloseSyllable;
+    FlushPendingPreludes(AOutcome);
+  end;
+end;
+
+// Vowel signs, other marks and non-letters: any pending prelude is committed
+// first, as before. A sign extends the open syllable; anything else closes it.
+function EmitAfterFlush(const AGlyph: string; AExtendsSyllable: Boolean): TInjectionOutcome;
+begin
+  Result := ioNoOutput;
+  FlushPendingPreludesClosing(Result);
+  if AExtendsSyllable and SyllableOpen then
+    Result := CombineInjectionOutcomes(Result, EmitPiece(AGlyph))
+  else
+  begin
+    CloseSyllable;
+    Result := CombineInjectionOutcomes(Result, EmitOutput(eoEmitText, AGlyph));
+  end;
+end;
+
+function EmitUnicodeGlyph(const AGlyph: string): TInjectionOutcome;
+var
+  Kind: TUnicodeGlyphKind;
+  WasPlaced: Boolean;
+  Placed: string;
+  RephRule: TKeyMapping;
+begin
+  Result := ioNoOutput;
+  Kind := ClassifyUnicodeGlyph(AGlyph);
+  if SyllableOpen and not SyllableAligned then
+    CloseSyllable;
+  WasPlaced := gEngineState.PrebasePlaced;
+  gEngineState.PrebasePlaced := False;
+
+  case Kind of
+    ugBase, ugHalfForm:
+      begin
+        // A consonant joins the open syllable only after a half-form or a
+        // halant; otherwise it starts the next syllable.
+        if not EndsWithVirama(LastSyllablePiece) then
+          CloseSyllable;
+        // A pending (typed-first) reph goes in front as its own piece; it
+        // ends in a virama, so the consonant continues its syllable.
+        if gEngineState.PendingReph then
+        begin
+          gEngineState.PendingReph := False;
+          if TryGetRephRule(RephRule) and (RephRule.Glyph <> '') then
+          begin
+            Result := EmitPiece(RephRule.Glyph);
+            if Result <> ioSuccess then
+              Exit;
+          end;
+        end;
+        Result := CombineInjectionOutcomes(Result, EmitPiece(AGlyph));
+        if (Result = ioSuccess) and (Kind = ugBase) and
+           (gEngineState.PendingPrebase <> '') then
+        begin
+          Placed := gEngineState.PendingPrebase;
+          gEngineState.PendingPrebase := '';
+          Result := CombineInjectionOutcomes(Result, EmitPiece(Placed));
+          gEngineState.PrebasePlaced := Result = ioSuccess;
+        end;
+      end;
+
+    ugContinuation:
+      if WasPlaced and SyllableOpen then
+      begin
+        // The cluster the matra was placed after is being extended: take the
+        // matra back and put it behind the extension, or keep it pending for
+        // the next consonant when the extension is a halant.
+        Placed := LastSyllablePiece;
+        Result := RetractPieces(1);
+        if Result <> ioSuccess then
+          Exit;
+        Result := CombineInjectionOutcomes(Result, EmitPiece(AGlyph));
+        if Result <> ioSuccess then
+          Exit;
+        if EndsWithVirama(AGlyph) and (gEngineState.PendingPrebase = '') then
+          gEngineState.PendingPrebase := Placed
+        else
+        begin
+          Result := CombineInjectionOutcomes(Result, EmitPiece(Placed));
+          gEngineState.PrebasePlaced := Result = ioSuccess;
+        end;
+      end
+      else
+        Result := EmitAfterFlush(AGlyph, True);
+
+    ugMark:
+      Result := EmitAfterFlush(AGlyph, True);
+  else
+    Result := EmitAfterFlush(AGlyph, False);
+  end;
+end;
+
+// The reph key in a Unicode layout. With a syllable open, the syllable is
+// deleted and retyped behind the reph (the reph is its own piece, so
+// Backspace removes the syllable's pieces first and the reph last, in
+// logical order). With none open the reph waits for the next consonant.
+function ApplyUnicodeReph(const ARephGlyph: string): TInjectionOutcome;
+var
+  Pieces: TArray<string>;
+  WasPlaced: Boolean;
+  I: Integer;
+begin
+  Result := ioNoOutput;
+  if SyllableOpen and SyllableAligned and not gEngineState.PendingReph then
+  begin
+    Pieces := Copy(gEngineState.SyllablePieces);
+    WasPlaced := gEngineState.PrebasePlaced;
+    Result := RetractPieces(Length(Pieces));
+    if Result <> ioSuccess then
+      Exit;
+    CloseSyllable;
+    Result := CombineInjectionOutcomes(Result, EmitPiece(ARephGlyph));
+    for I := 0 to High(Pieces) do
+      if Result = ioSuccess then
+        Result := CombineInjectionOutcomes(Result, EmitPiece(Pieces[I]));
+    gEngineState.PrebasePlaced := WasPlaced and (Result = ioSuccess);
+    Exit;
+  end;
+
+  CloseSyllable;
+  // A second reph with one already pending commits the first one.
+  if gEngineState.PendingReph then
+    Result := EmitOutput(eoEmitText, ARephGlyph);
+  gEngineState.PendingReph := True;
+end;
+
+// One mapped glyph out of the direct / postbase / halant branches: Unicode
+// layouts go through syllable placement, legacy layouts keep the historical
+// flush-then-emit order.
+procedure EmitMappedGlyph(var AOutcome: TInjectionOutcome; const AGlyph: string);
+begin
+  if IsUnicodeLayout then
+    AOutcome := CombineInjectionOutcomes(AOutcome, EmitUnicodeGlyph(AGlyph))
+  else
+  begin
+    FlushPendingPreludes(AOutcome);
+    AOutcome := CombineInjectionOutcomes(AOutcome, EmitOutput(eoEmitText, AGlyph));
+  end;
+end;
+
+{ --------------------------------------------------
   Public API
 -------------------------------------------------- }
 
@@ -247,6 +576,9 @@ end;
 procedure ResetClusterContext;
 begin
   gEngineState.CurrentCluster := '';
+  // The key that passed through sits on top of the emitted-length stack, so
+  // the Unicode syllable can no longer be retyped.
+  CloseSyllable;
 end;
 
 { --------------------------------------------------
@@ -288,6 +620,11 @@ begin
       // A real backspace deletes emitted output, so the "last output was a
       // consonant" context can no longer be trusted.
       gEngineState.CurrentCluster := '';
+      // Unicode placement: the deleted glyph is the open syllable's last
+      // piece (pieces mirror the top of the emitted-length stack).
+      if SyllableOpen then
+        SetLength(gEngineState.SyllablePieces, Length(gEngineState.SyllablePieces) - 1);
+      gEngineState.PrebasePlaced := False;
       // Item 6: delete the whole last emitted glyph — one backspace per UTF-16
       // unit of that glyph. The emitted-length stack deliberately SURVIVES the
       // backspace (a full reset here would make a multi-unit glyph followed by
@@ -340,6 +677,15 @@ begin
     begin
       if AKey = ModRule.Key then
       begin
+        // Unicode layouts: the reph moves to the start of the syllable typed
+        // before it (or waits for the next consonant when none is open).
+        if IsUnicodeLayout then
+        begin
+          Outcome := ApplyUnicodeReph(ModRule.Glyph);
+          if (Outcome <> ioSuccess) and (Outcome <> ioNoOutput) then
+            ResetEngineState;
+          Exit(Outcome);
+        end;
         // Item 7: a reph key pressed while pending state exists flushes the
         // FIRST one instead of silently overwriting it.
         FlushPendingPreludes(Outcome);
@@ -351,6 +697,18 @@ begin
     { ---------------- PREBASE MATRA (િ) ---------------- }
     if ActiveLayout.PrebaseMap.TryGetValue(AKey, Matra) then
     begin
+      if IsUnicodeLayout then
+      begin
+        // Unicode layouts: a pending reph also waits for the consonant, so
+        // only an earlier pending matra is committed (item 7).
+        if gEngineState.PendingPrebase <> '' then
+        begin
+          CloseSyllable;
+          Outcome := EmitOutput(eoEmitText, gEngineState.PendingPrebase);
+        end;
+        gEngineState.PendingPrebase := Matra.Glyph;
+        Exit(Outcome);
+      end;
       // Item 7: a prebase key pressed while pending state exists flushes the
       // FIRST one instead of silently overwriting it.
       FlushPendingPreludes(Outcome);
@@ -372,8 +730,7 @@ begin
     if (gEngineState.CurrentCluster <> '') and
        ActiveLayout.PostbaseMap.TryGetValue(AKey, OutGlyph) then
     begin
-      FlushPendingPreludes(Outcome);
-      Outcome := CombineInjectionOutcomes(Outcome, EmitOutput(eoEmitText, OutGlyph));
+      EmitMappedGlyph(Outcome, OutGlyph);
       // A matra is not a consonant: the cluster context ends here.
       gEngineState.CurrentCluster := '';
       if Outcome <> ioSuccess then
@@ -399,7 +756,7 @@ begin
        ActiveLayout.DirectClasses.TryGetValue(AKey, KeyClass) and
        SameText(KeyClass, 'vowel') then
     begin
-      FlushPendingPreludes(Outcome);
+      FlushPendingPreludesClosing(Outcome);
       gEngineState.CurrentCluster := '';
       Exit(Outcome);
     end;
@@ -407,7 +764,6 @@ begin
     { ---------------- DIRECT CONSONANT ---------------- }
     if ActiveLayout.DirectMap.TryGetValue(AKey, OutGlyph) then
     begin
-      FlushPendingPreludes(Outcome);
       // Phase B.2 (auto-halant): a consonant-class key pressed while a
       // consonant cluster is open becomes a half-form in a phonetic layout
       // that opted in via the halant modifier's "join_next" behavior. The
@@ -421,7 +777,7 @@ begin
          SameText(KeyClass, 'consonant') and
          AutoHalantGlyph(HalantGlyph) then
         OutGlyph := HalantGlyph + OutGlyph;
-      Outcome := CombineInjectionOutcomes(Outcome, EmitOutput(eoEmitText, OutGlyph));
+      EmitMappedGlyph(Outcome, OutGlyph);
       // Item 9.4: only a consonant-class direct output opens the cluster
       // context, so after a standalone vowel another vowel key is standalone
       // again. Layouts without direct_classes (or keys left unlisted) keep
@@ -442,8 +798,7 @@ begin
     { ---------------- POSTBASE MATRA ---------------- }
     if ActiveLayout.PostbaseMap.TryGetValue(AKey, OutGlyph) then
     begin
-      FlushPendingPreludes(Outcome);
-      Outcome := CombineInjectionOutcomes(Outcome, EmitOutput(eoEmitText, OutGlyph));
+      EmitMappedGlyph(Outcome, OutGlyph);
       // A matra is a non-consonant output: the cluster context ends here.
       gEngineState.CurrentCluster := '';
       if Outcome <> ioSuccess then
@@ -456,8 +811,7 @@ begin
     begin
       if AKey = ModRule.Key then
       begin
-        FlushPendingPreludes(Outcome);
-        Outcome := CombineInjectionOutcomes(Outcome, EmitOutput(eoEmitText, ModRule.Glyph));
+        EmitMappedGlyph(Outcome, ModRule.Glyph);
         // The halant glyph is a non-consonant output: the cluster context ends.
         gEngineState.CurrentCluster := '';
         if Outcome <> ioSuccess then
@@ -478,7 +832,7 @@ begin
     // emitted-length stack and the cluster context ends — but the stack is
     // NOT cleared: backspacing across the word boundary must still delete the
     // previous word's legacy glyph whole.
-    FlushPendingPreludes(Outcome);
+    FlushPendingPreludesClosing(Outcome);
     if Outcome = ioNoOutput then
     begin
       ResetClusterContext;

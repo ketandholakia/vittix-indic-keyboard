@@ -52,6 +52,7 @@ uses
   Tests.Layouts.Examples in 'Tests.Layouts.Examples.pas',
   Tests.Utils.Logger in 'Tests.Utils.Logger.pas',
   Tests.Engine.PendingState in 'Tests.Engine.PendingState.pas',
+  Tests.Engine.UnicodePlacement in 'Tests.Engine.UnicodePlacement.pas',
   Tests.Engine.OutputBoundary in 'Tests.Engine.OutputBoundary.pas',
   Tests.Engine.InjectionOutcome in 'Tests.Engine.InjectionOutcome.pas',
   Tests.Utils.SendInputHelper in 'Tests.Utils.SendInputHelper.pas',

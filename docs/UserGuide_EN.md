@@ -95,6 +95,11 @@ Common values:
 - `legacy`
 - `unicode`
 
+The encoding also decides the output order of the pre-base matra and the
+reph (see [Typewriter typing order](#typewriter-typing-order-unicode-layouts)):
+`legacy` layouts emit in visual (font) order; `unicode` layouts reorder to
+Unicode's logical order. A missing encoding behaves as `legacy`.
+
 ### `font_family`
 
 The font name expected for preview/output.
@@ -238,6 +243,43 @@ Notes:
 
 - Existing layouts often use `behavior` instead of `map_type`.
 - If both are missing, the loader defaults to `modifier`.
+- The reph rule is found by its `move_to_cluster_start` behavior (or, if no
+  rule carries that tag, by the rule name `reph`). Declare the reph as this
+  rule, not as a plain `postbase` string: a postbase string is emitted where
+  it is typed and is never reordered.
+
+### Typewriter typing order (Unicode layouts)
+
+Typewriter layouts (Remington, KrutiDev-style) are typed in **visual** order:
+the i-matra key (ि / િ) is pressed **before** its consonant, and the reph key
+is pressed **after** the syllable it sits on. Unicode stores text in
+**logical** order (कि is क + ि; र्म is र + ् + म), so for layouts with
+`"encoding": "unicode"` the engine reorders:
+
+| Typed (Hindi Remington GAIL) | Result |
+|---|---|
+| `f` `d` (ि, क) | कि |
+| `f` `L` `F` (ि, स्, थ) | स्थि: the matra waits through half-forms |
+| `f` `d` `+` (ि, क, ्र) | क्रि: the matra moves behind ्र or a nukta |
+| `f` `d` `` ` `` `'` (ि, क, halant, ष) | क्षि: after a halant the matra waits for the next consonant |
+| `d` `e` `Z` (क, म, reph) | कर्म: the reph moves to the start of the last syllable |
+| `e` `A` `Z` (म, ा, reph) | र्मा: matras and signs stay inside the syllable |
+| `Z` `e` (reph, म) | र्म: a reph typed first waits for the next consonant |
+
+How it works:
+
+- A pre-base matra key (a `prebase` entry) stays pending until the next full
+  consonant and is typed right after it. With no consonant (for example a
+  space or digit next) it is committed before that key, as typed.
+- The reph rule moves to the start of the syllable typed just before it: the
+  engine deletes that syllable with Backspace and retypes it behind the reph.
+  If no syllable is open (start of a word, after a space or a cursor move),
+  the reph waits for the next consonant instead.
+- Backspace deletes in logical order: after कि it removes ि first.
+- Characters are recognised by their Unicode block positions (consonants,
+  virama, nukta, vowel signs), so the rules hold for every Indic script.
+
+`legacy` layouts are not reordered: their fonts expect visual order.
 
 ### `sequences` (Deprecated)
 

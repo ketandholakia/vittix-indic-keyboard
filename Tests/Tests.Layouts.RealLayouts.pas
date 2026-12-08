@@ -82,10 +82,57 @@ type
 // with the Tests.Layouts.LegacyGlyphs fixture (Phase A.1).
 function TypeSequence(ALayout: TKeyboardLayout; const AKeys: string): string;
 
+// Like TypeSequence, but applies every output action to a simulated text
+// field: text is appended and backspace deletes its UTF-16 unit count. Use it
+// where the engine retypes (Unicode reph / pre-base matra placement), since a
+// plain concatenation of emitted text would ignore the deletions. #8 in AKeys
+// is a Backspace keystroke.
+function TypeOnScreen(ALayout: TKeyboardLayout; const AKeys: string): string;
+
 implementation
 
 var
   GEngineEvents: TStringList = nil;
+  GScreen: string = '';
+
+procedure CaptureScreenAction(const AAction: TEngineOutputAction; const AText: string);
+var
+  Count: Integer;
+begin
+  case AAction of
+    eoEmitText:
+      GScreen := GScreen + AText;
+    eoEmitBackspace:
+      begin
+        Count := StrToIntDef(AText, 1);
+        if Count > Length(GScreen) then
+          Count := Length(GScreen);
+        SetLength(GScreen, Length(GScreen) - Count);
+      end;
+  end;
+end;
+
+function TypeOnScreen(ALayout: TKeyboardLayout; const AKeys: string): string;
+var
+  Ch: Char;
+begin
+  InitEngineState;
+  SetEngineEnabled(True);
+  GScreen := '';
+  try
+    SetEngineOutputHandler(CaptureScreenAction);
+    SetActiveLayout(ALayout);
+    GScreen := '';
+    for Ch in AKeys do
+      ProcessKeyChar(Ch);
+    Result := GScreen;
+  finally
+    SetEngineOutputHandler(nil);
+    ResetEngineState;
+    SetActiveLayout(nil);
+    GScreen := '';
+  end;
+end;
 
 procedure CaptureEngineAction(const AAction: TEngineOutputAction; const AText: string);
 begin
