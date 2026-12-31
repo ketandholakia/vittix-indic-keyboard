@@ -10,8 +10,8 @@ complement. **Not part of verify.bat; never run by CI.**
 ## Build
 
 ```bat
-:: from the repo root (loads the Delphi 23.0 environment first)
-call "C:\Program Files (x86)\Embarcadero\Studio\23.0\bin\rsvars.bat"
+:: from the repo root (loads the Delphi 13 environment first)
+call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat"
 msbuild Tests\manual\HookOrderTest\HookOrderTest.dproj /p:Config=Debug /p:Platform=Win32
 ```
 

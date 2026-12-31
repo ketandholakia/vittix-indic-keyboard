@@ -66,7 +66,7 @@ It builds the DUnitX tests, `VittixIndicKeyboard`, and `VittixIndicEditor`,
 validates the shipped layouts, builds the installer when Inno Setup is
 available, and runs `git diff --check`.
 
-The projects require Embarcadero Delphi Studio 23.0 for Win32. For a local
+The projects require Embarcadero Delphi 13 (Studio 37.0) or 12 (23.0) for Win32. For a local
 test-only build, use `Tests\build_tests_local.bat`, then run
 `build\Win32\VittixIndicTests.exe`.
 
