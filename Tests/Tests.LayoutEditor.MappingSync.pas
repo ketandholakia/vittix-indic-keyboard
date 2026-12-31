@@ -35,6 +35,8 @@ type
     [Test]
     procedure VisibleSync_DeletesOwnedKeyWhenItsRowIsCleared;
     [Test]
+    procedure VisibleSync_DeletesClearedKeyThatDiffersOnlyInCase;
+    [Test]
     procedure VisibleKeyedSync_LeavesFilteredOutNamesIntact;
     [Test]
     procedure VisibleKeyedSync_PreservesRichDataOfTouchedName;
@@ -546,6 +548,26 @@ begin
     Assert.AreEqual('vowel', Classes['a'], 'filtered-out a was preserved untouched');
   finally
     Classes.Free;
+  end;
+end;
+
+procedure TLayoutEditorMappingSyncTests.VisibleSync_DeletesClearedKeyThatDiffersOnlyInCase;
+var
+  Map: TDictionary<string, string>;
+  Rows: TArray<TStringMappingRow>;
+begin
+  Map := TDictionary<string, string>.Create;
+  try
+    Map.Add('k', 'x');
+    Map.Add('K', 'y');
+    SetLength(Rows, 2);
+    Rows[1].Key := 'K';   // row 0 held 'k' and has been cleared
+    Rows[1].Value := 'y';
+    SyncVisibleStringMap(Map, Rows, TArray<string>.Create('k', 'K'));
+    Assert.IsFalse(Map.ContainsKey('k'), 'k was cleared');
+    Assert.AreEqual('y', Map['K']);
+  finally
+    Map.Free;
   end;
 end;
 

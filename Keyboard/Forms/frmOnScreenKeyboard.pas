@@ -99,11 +99,11 @@ begin
 
   // QW2: type through the engine so the click produces exactly what the
   // physical key would (cluster context, prebase/postbase, reph all apply).
-  // The engine passes through when disabled or layout-less; '' means the
+  // Nothing is typed when the engine is disabled or layout-less; '' means the
   // name is not a typeable single character.
   EngineKey := OSKKeyNameToEngineKey(KeyName, vkvKeyboard.ShiftState);
   if EngineKey <> '' then
-    ProcessKeyChar(EngineKey);
+    ProcessScreenKey(EngineKey);
 end;
 
 end.

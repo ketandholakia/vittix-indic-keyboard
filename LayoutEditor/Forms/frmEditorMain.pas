@@ -250,7 +250,6 @@ type
     procedure KeyboardShiftChange(Sender: TObject);
     procedure KeyboardKeyDoubleClick(Sender: TObject; const KeyName, CurrentGlyph: string);
     procedure LoadLayoutFromCommandLine;
-    procedure OpenLayoutFile(const FileName: string);
     procedure UpdateWindowCaption;
     procedure SetModified(Value: Boolean);
     procedure PushUndo;
@@ -335,7 +334,11 @@ type
     function RedefinitionIndex: TDictionary<string, TMappingSourceSet>;
     function GridForSection(const Section: string): TStringGrid;
     procedure TrimUndoStack;
+    procedure ResetUndoHistory;
   public
+    // Replaces the current document with FileName. Public so the document
+    // lifecycle can be tested without the file dialog.
+    procedure OpenLayoutFile(const FileName: string);
   end;
 
 var
@@ -956,7 +959,6 @@ begin
   if not ConfirmDiscardChanges then
     Exit;
 
-  PushUndo;
   FreeAndNil(FLayout);
   FLayout := TKeyboardLayout.Create;
   CreateGUID(LayoutGuid);
@@ -974,6 +976,8 @@ begin
   UpdateWindowCaption;
   UpdateLayoutPreview;
   UpdateEmptyState;
+  ResetUndoHistory;
+  SetModified(True);
 end;
 
 procedure TfrmEditorMain.btnExportLayoutClick(Sender: TObject);
@@ -989,18 +993,23 @@ begin
 end;
 
 procedure TfrmEditorMain.btnImportLayoutClick(Sender: TObject);
+var
+  NewLayout: TKeyboardLayout;
 begin
   if OpenDialog.Execute then
   begin
     if not ConfirmDiscardChanges then
       Exit;
 
-    PushUndo;
+    NewLayout := LoadLayoutFromFile(OpenDialog.FileName);
     FreeAndNil(FLayout);
-    FLayout := LoadLayoutFromFile(OpenDialog.FileName);
+    FLayout := NewLayout;
     FCurrentFileName := OpenDialog.FileName;
     LoadLayoutToUI;
     UpdateLayoutPreview;
+    ResetUndoHistory;
+    SetModified(True);
+    UpdateWindowCaption;
   end;
 end;
 procedure TfrmEditorMain.edtSearchPrebaseChange(Sender: TObject);
@@ -1224,7 +1233,8 @@ begin
   Result := -1;
   if Grid = nil then Exit;
   for R := Grid.FixedRows to Grid.RowCount - 1 do
-    if SameText(Trim(Grid.Cells[0, R]), Trim(Key)) then
+    // Exact match: 'k' and 'K' are different keys.
+    if Trim(Grid.Cells[0, R]) = Trim(Key) then
       Exit(R);
 end;
 
@@ -1362,18 +1372,16 @@ begin
 
   edtLayoutName.Text := FLayout.Name;
 
-  // Select font in ComboBox
-  if ComboBoxFonts.Items.IndexOf(FLayout.FontFamily) >= 0 then
-    ComboBoxFonts.ItemIndex :=
-      ComboBoxFonts.Items.IndexOf(FLayout.FontFamily)
-  else
-    ComboBoxFonts.ItemIndex := -1;
+  // The combo text is what SyncUIToModel writes back, so it must hold the
+  // layout's value even when that font is not installed or the script is not
+  // listed. ItemIndex = -1 alone would blank it and lose the value on save.
+  ComboBoxFonts.ItemIndex := ComboBoxFonts.Items.IndexOf(FLayout.FontFamily);
+  if ComboBoxFonts.ItemIndex < 0 then
+    ComboBoxFonts.Text := FLayout.FontFamily;
 
-  // Select script in ComboBoxScript
-  if ComboBoxScript.Items.IndexOf(FLayout.Script) >= 0 then
-    ComboBoxScript.ItemIndex := ComboBoxScript.Items.IndexOf(FLayout.Script)
-  else
-    ComboBoxScript.ItemIndex := -1;
+  ComboBoxScript.ItemIndex := ComboBoxScript.Items.IndexOf(FLayout.Script);
+  if ComboBoxScript.ItemIndex < 0 then
+    ComboBoxScript.Text := FLayout.Script;
 
 
   // Populate property grid
@@ -1453,19 +1461,34 @@ begin
   OpenLayoutFile(FileName);
 end;
 
+procedure TfrmEditorMain.ResetUndoHistory;
+begin
+  // Snapshots belong to one document. Restoring one into another file would
+  // let the next Save overwrite that file with the wrong layout.
+  FUndoStack.Clear;
+  FRedoStack.Clear;
+  FLastUndoTick := 0;
+end;
+
 procedure TfrmEditorMain.OpenLayoutFile(const FileName: string);
+var
+  NewLayout: TKeyboardLayout;
 begin
   if not ConfirmDiscardChanges then
     Exit;
 
+  // Load first: if the file is invalid this raises and the current document,
+  // which the keyboard view points at, stays alive.
+  NewLayout := LoadLayoutFromFile(FileName);
   FreeAndNil(FLayout);
-  FLayout := LoadLayoutFromFile(FileName);
+  FLayout := NewLayout;
   FCurrentFileName := FileName;
   LoadLayoutToUI;
   UpdateWindowCaption;
   UpdateStatusBar;
   ComboBoxFonts.Enabled := True;
   UpdateLayoutPreview;
+  ResetUndoHistory;
   SetModified(False);
 end;
 
@@ -2177,11 +2200,14 @@ procedure TfrmEditorMain.btnInspectorApplyClick(Sender: TObject);
 var
   Grid: TStringGrid;
   Row: Integer;
-  Key: string;
+  Key, Value: string;
 begin
   Key := Trim(edtInspectorKey.Text);
   if Key = '' then
     Exit;
+  // Read now: adding a row selects it, which reloads the inspector from the
+  // still-empty row and would discard what the user typed.
+  Value := edtInspectorValue.Text;
 
   // The inspector owns the edit. With no grid row selected it writes to Direct,
   // which is where a keyboard selection lands.
@@ -2201,9 +2227,9 @@ begin
   PushUndo;
   Grid.Cells[0, Row] := Key;
   if Grid.ColCount > 1 then
-    Grid.Cells[1, Row] := edtInspectorValue.Text;
+    Grid.Cells[1, Row] := Value;
   if (Grid = grdDirect) and (Grid.ColCount > 3) then
-    Grid.Cells[3, Row] := edtInspectorValue.Text;
+    Grid.Cells[3, Row] := Value;
   Grid.Invalidate;
   SaveUIToLayout;
   UpdateLayoutPreview;

@@ -528,9 +528,9 @@ begin
   if FLayout <> Value then
   begin
     FLayout := Value;
-    // Route through the setter so the change is always observed and the
-    // control invalidates exactly once.
-    SetSelectedKey('');
+    // Repaint even when no key was selected, or the old glyphs stay on screen.
+    FSelectedKey := '';
+    Invalidate;
   end;
 end;
 

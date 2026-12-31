@@ -32,9 +32,123 @@ type
     // the mapped name must type the direct-map glyph.
     [Test]
     procedure MappedLetter_TypesDirectGlyph_Remington;
+    // A click has no physical key to fall back on, so the engine must type an
+    // unmapped key itself and count exactly what reached the screen.
+    [Test]
+    procedure UnmappedKeyClick_IsTypedAndBackspaceStaysAligned;
+    [Test]
+    procedure Click_TypesNothingWhenTheEngineIsDisabled;
+    // Clicking the on-screen keyboard must not count as moving the caret.
+    [Test]
+    procedure ClickOnOwnWindow_KeepsThePendingMatra;
   end;
 
 implementation
+
+uses
+  EngineState,
+  ShreeLipi.Engine,
+  SendInputHelper,
+  KeyboardHook;
+
+var
+  Typed: TArray<string>;
+
+procedure CaptureTyped(const AAction: TEngineOutputAction; const AText: string);
+begin
+  case AAction of
+    eoEmitText: Typed := Typed + [AText];
+    eoEmitBackspace: Typed := Typed + ['<BS' + AText + '>'];
+  end;
+end;
+
+function PointerIsOverOwnWindow: Boolean;
+begin
+  Result := True;
+end;
+
+function NewClickLayout: TKeyboardLayout;
+var
+  Matra: TKeyMapping;
+begin
+  Result := TKeyboardLayout.Create;
+  Result.Encoding := 'legacy';
+  Result.DirectMap.Add('k', 'abc');
+  Matra := Default(TKeyMapping);
+  Matra.Key := 'f';
+  Matra.Glyph := 'i';
+  Result.PrebaseMap.Add('f', Matra);
+end;
+
+procedure StartClickSession(ALayout: TKeyboardLayout);
+begin
+  InitEngineState;
+  SetEngineOutputHandler(CaptureTyped);
+  SetActiveLayout(ALayout);
+  Typed := nil;
+end;
+
+procedure EndClickSession(ALayout: TKeyboardLayout);
+begin
+  SetActiveLayout(nil);
+  SetEngineOutputHandler(nil);
+  ALayout.Free;
+end;
+
+procedure TOSKInputTests.UnmappedKeyClick_IsTypedAndBackspaceStaysAligned;
+var
+  Layout: TKeyboardLayout;
+begin
+  Layout := NewClickLayout;
+  StartClickSession(Layout);
+  try
+    ProcessScreenKey('k');
+    Assert.IsTrue(ProcessScreenKey('1') = ioSuccess);
+    ProcessKeyChar(#8);   // removes the 1
+    ProcessKeyChar(#8);   // removes all three units of the glyph
+    Assert.AreEqual('abc|1|<BS>|<BS3>', string.Join('|', Typed));
+  finally
+    EndClickSession(Layout);
+  end;
+end;
+
+procedure TOSKInputTests.Click_TypesNothingWhenTheEngineIsDisabled;
+var
+  Layout: TKeyboardLayout;
+begin
+  Layout := NewClickLayout;
+  StartClickSession(Layout);
+  try
+    SetEngineEnabled(False);
+    Assert.IsTrue(ProcessScreenKey('1') = ioNoOutput);
+    Assert.IsTrue(ProcessScreenKey('k') = ioNoOutput);
+    Assert.AreEqual(0, Integer(Length(Typed)));
+  finally
+    SetEngineEnabled(True);
+    EndClickSession(Layout);
+  end;
+end;
+
+procedure TOSKInputTests.ClickOnOwnWindow_KeepsThePendingMatra;
+var
+  Layout: TKeyboardLayout;
+  Policy: THookPolicyDependencies;
+begin
+  Layout := NewClickLayout;
+  StartClickSession(Layout);
+  try
+    Policy := Default(THookPolicyDependencies);
+    Policy.IsPointerOverOwnWindow := PointerIsOverOwnWindow;
+    SetHookPolicyDependencies(Policy);
+    ProcessScreenKey('f');
+    HandleRawMouseInput($0001);   // left button down
+    ProcessScreenKey('k');
+    Assert.AreEqual('i|abc', string.Join('|', Typed));
+  finally
+    SetHookPolicyDependencies(Default(THookPolicyDependencies));
+    EndClickSession(Layout);
+  end;
+end;
 
 procedure TOSKInputTests.UnshiftedLetter_MapsToLowercase;
 begin

@@ -1434,6 +1434,10 @@ begin
   // the helper re-attaches the previously active layout before re-raising,
   // so the caller sees the original error exactly once and typing continues.
   ReloadLayoutsAndActivate(GAppSettings.LayoutsPath, GAppSettings.DefaultLayoutID);
+  // The reload freed the previous layouts, which the on-screen keyboard
+  // still points at until it is given the new one.
+  if Assigned(FOSK) then
+    FOSK.LoadLayout(gLayoutManager.ActiveLayout);
   ResetEngineState;
   ResetInjectionStatus;
 

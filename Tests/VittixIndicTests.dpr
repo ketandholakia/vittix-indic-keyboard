@@ -43,6 +43,7 @@ uses
   EditorTheme in '..\LayoutEditor\UI\EditorTheme.pas',
   VittixKeyboardView in '..\Shared\VittixKeyboardView.pas',
   Tests.LayoutEditor.CharacterHelper in 'Tests.LayoutEditor.CharacterHelper.pas',
+  Tests.LayoutEditor.Document in 'Tests.LayoutEditor.Document.pas',
   BackupManager in '..\LayoutEditor\Utils\BackupManager.pas',
   Tests.LayoutEditor.MappingSync in 'Tests.LayoutEditor.MappingSync.pas',
   Tests.LayoutEditor.BackupManager in 'Tests.LayoutEditor.BackupManager.pas',

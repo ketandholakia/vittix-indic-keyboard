@@ -30,6 +30,9 @@ type
 
 procedure SetActiveLayout(ALayout: TKeyboardLayout);
 function ProcessKeyChar(const AKey: string): TInjectionOutcome;
+// A key typed from the on-screen keyboard. Unlike a physical key there is
+// nothing to pass through, so the engine types unmapped keys itself.
+function ProcessScreenKey(const AKey: string): TInjectionOutcome;
 procedure ResetPendingOnPassThrough;
 procedure ResetClusterContext;
 procedure SetEngineOutputHandler(AHandler: TEngineOutputHandler);
@@ -852,6 +855,29 @@ begin
       raise;
     end;
   end;
+end;
+
+function ProcessScreenKey(const AKey: string): TInjectionOutcome;
+begin
+  if (not EngineEnabled) or (ActiveLayout = nil) then
+    Exit(ioNoOutput);
+
+  Result := ProcessKeyChar(AKey);
+  if Result <> ioPassThrough then
+    Exit;
+
+  // ProcessKeyChar has already counted the key on the emitted-length stack,
+  // so send it directly instead of through EmitOutput, which would count it
+  // a second time.
+  if Assigned(OnOutput) then
+  begin
+    OnOutput(eoEmitText, AKey);
+    Result := ioSuccess;
+  end
+  else
+    Result := SendUnicodeText(AKey);
+  if Result <> ioSuccess then
+    ResetEngineState;
 end;
 
 end.

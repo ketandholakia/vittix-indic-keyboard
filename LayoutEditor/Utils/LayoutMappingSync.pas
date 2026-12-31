@@ -158,7 +158,8 @@ begin
       for var J := 0 to High(Rows) do
       begin
         RowKey := Rows[J].Key;
-        if (RowKey <> '') and SameText(RowKey, Name) and (Rows[J].Value <> '') then
+        // Exact match: 'k' and 'K' are different keys.
+        if (RowKey <> '') and (RowKey = Name) and (Rows[J].Value <> '') then
         begin
           StillSupplied := True;
           Break;

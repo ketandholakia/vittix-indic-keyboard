@@ -69,6 +69,9 @@ type
   // Injection status: production reuses the M1.2 SendInputHelper status.
   TIsInjectionHealthy = function: Boolean;
 
+  // Whether the mouse pointer is over one of this process's windows.
+  TIsPointerOverOwnWindow = function: Boolean;
+
   // Narrow OS boundary for lifecycle tests; nil fields use the Windows API.
   TInstallHook = function: THandle;
   TRemoveHook = procedure(AHandle: THandle);
@@ -88,6 +91,7 @@ type
     VKToUnicode: TVKToUnicode;
     IsInjectionHealthy: TIsInjectionHealthy;
     ScanToVK: TScanToVK;   // item 9.2: nil selects the production mapping
+    IsPointerOverOwnWindow: TIsPointerOverOwnWindow;
   end;
 
   // One key event decoded from KBDLLHOOKSTRUCT + wParam, so the policy never
@@ -1430,8 +1434,37 @@ end;
   events we registered for, on our own message loop. Button-down flags map
   onto the click-reset policy; moves, ups and wheel carry no caret action
   and are ignored. Never consumes or rewrites mouse input. }
+function PointerOverOwnWindow: Boolean;
+var
+  Point: TPoint;
+  Wnd: HWND;
+  Pid: DWORD;
+begin
+  if Assigned(Policy.IsPointerOverOwnWindow) then
+    Exit(Policy.IsPointerOverOwnWindow());
+
+  Result := False;
+  if not GetCursorPos(Point) then
+    Exit;
+  Wnd := WindowFromPoint(Point);
+  if Wnd = 0 then
+    Exit;
+  Pid := 0;
+  GetWindowThreadProcessId(Wnd, Pid);
+  Result := Pid = GetCurrentProcessId;
+end;
+
 procedure HandleRawMouseInput(AButtonFlags: WORD);
 begin
+  if (AButtonFlags and (RI_MOUSE_LEFT_BUTTON_DOWN or
+    RI_MOUSE_RIGHT_BUTTON_DOWN or RI_MOUSE_MIDDLE_BUTTON_DOWN)) = 0 then
+    Exit;
+  // A click on our own on-screen keyboard types into the other app without
+  // moving its caret, so it must not reset the typing state. Our other
+  // windows take the foreground, which resets it anyway.
+  if PointerOverOwnWindow then
+    Exit;
+
   if (AButtonFlags and RI_MOUSE_LEFT_BUTTON_DOWN) <> 0 then
     HandleMouseClickReset(WM_LBUTTONDOWN)
   else if (AButtonFlags and RI_MOUSE_RIGHT_BUTTON_DOWN) <> 0 then

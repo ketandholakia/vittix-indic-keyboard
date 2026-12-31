@@ -10,6 +10,13 @@ verbose pre-release log (everything below as it accumulated under
 
 - Unicode typewriter layouts now produce valid Unicode order: an i-matra typed before its consonant is placed after the consonant cluster (कि, स्थि, क्रि), and a reph typed after its syllable is moved to the syllable start (कर्म, र्मा). Previously they came out as िक and मर्. Legacy-font layouts are unchanged.
 - The ten Unicode Remington / KrutiDev / Terafont layouts declare their reph as a `move_to_cluster_start` modifier rule instead of a plain postbase string.
+- Layout Editor: saving no longer replaces a font or script that is not installed or listed with blank or placeholder text.
+- Layout Editor: Undo no longer restores the previously opened layout into the current file.
+- Layout Editor: `k` and `K` are treated as different keys by Apply, Clear and grid sync.
+- Layout Editor: Apply on an unmapped key keeps the entered value instead of adding an empty row.
+- Layout Editor: opening or importing an invalid file keeps the current layout instead of leaving the keyboard view on freed memory.
+- On-screen keyboard: applying Settings no longer leaves it pointing at freed layouts, and it repaints after a layout switch.
+- On-screen keyboard: unmapped keys are now typed, and clicking it no longer resets a pending pre-base matra or the typing context.
 
 ## [1.0.0] – 2026-11-28
 
