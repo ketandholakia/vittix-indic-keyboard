@@ -72,6 +72,10 @@ test-only build, use `Tests\build_tests_local.bat`, then run
 
 ## Installation and configuration
 
+On first run a setup window asks for a layout and the apps to type in, and has
+a box to try it in. Nothing is translated in other apps until one is ticked.
+Skipping is fine; reopen it any time from the tray menu ("Setup...").
+
 The Inno Setup package installs the keyboard application, Layout Editor,
 layouts, documentation, README, and license. It adds Start Menu shortcuts for
 the keyboard and editor, with an optional desktop shortcut for the keyboard.

@@ -156,6 +156,10 @@
             <Form>frmOnScreenKeyboard</Form>
             <FormType>dfm</FormType>
         </DCCReference>
+        <DCCReference Include="Config\SetupLogic.pas"/>
+        <DCCReference Include="Forms\frmSetup.pas">
+            <Form>frmSetup</Form>
+        </DCCReference>
         <DCCReference Include="Forms\frmSettings.pas">
             <Form>frmSettings</Form>
         </DCCReference>

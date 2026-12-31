@@ -46,6 +46,8 @@ type
     // when this is on; uncheck only for remote desktop / macro tools that
     // must drive the mapping. Default True preserves hook history.
     IgnoreInjectedInput: Boolean;
+    // The first-run setup was finished or skipped; do not show it again.
+    SetupCompleted: Boolean;
     // [Layouts]
     LayoutsPath: string;
     DefaultLayoutID: string;
@@ -240,6 +242,7 @@ begin
   StartWithWindows := FIni.ReadBool('General', 'StartWithWindows', False);
   StartElevated := FIni.ReadBool('General', 'StartElevated', False);
   IgnoreInjectedInput := FIni.ReadBool('General', 'IgnoreInjectedInput', True);
+  SetupCompleted := FIni.ReadBool('General', 'SetupCompleted', False);
 
   // [Layouts]
   LayoutsPath := FIni.ReadString('Layouts', 'Path', 'layouts');
@@ -282,6 +285,7 @@ begin
   FIni.WriteBool('General', 'StartWithWindows', StartWithWindows);
   FIni.WriteBool('General', 'StartElevated', StartElevated);
   FIni.WriteBool('General', 'IgnoreInjectedInput', IgnoreInjectedInput);
+  FIni.WriteBool('General', 'SetupCompleted', SetupCompleted);
   FIni.WriteString('General', 'TargetProcessName', Trim(TargetProcessName));
   FIni.WriteString('General', 'AllowedProcesses', Trim(AllowedProcessesText));
   FIni.WriteString('Layouts', 'Path', StoredLayoutsPath);

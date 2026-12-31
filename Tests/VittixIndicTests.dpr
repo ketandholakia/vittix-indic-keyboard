@@ -62,6 +62,8 @@ uses
   Tests.Keyboard.HookPolicy in 'Tests.Keyboard.HookPolicy.pas',
   Tests.Keyboard.ControlKeyOrdering in 'Tests.Keyboard.ControlKeyOrdering.pas',
   Tests.Keyboard.OSKInput in 'Tests.Keyboard.OSKInput.pas',
+  SetupLogic in '..\Keyboard\Config\SetupLogic.pas',
+  Tests.Keyboard.Setup in 'Tests.Keyboard.Setup.pas',
   Tests.Keyboard.PassThroughReset in 'Tests.Keyboard.PassThroughReset.pas',
   Tests.Keyboard.VKMapping in 'Tests.Keyboard.VKMapping.pas',
   Tests.Keyboard.AppSettings in 'Tests.Keyboard.AppSettings.pas',

@@ -6,6 +6,10 @@ verbose pre-release log (everything below as it accumulated under
 
 ## [Unreleased]
 
+### Added
+
+- A first-run setup window to choose a layout, tick the apps to type in and try typing. It opens on a fresh install and is also in the tray menu as "Setup...".
+
 ### Fixed
 
 - Unicode typewriter layouts now produce valid Unicode order: an i-matra typed before its consonant is placed after the consonant cluster (कि, स्थि, क्रि), and a reph typed after its syllable is moved to the syllable start (कर्म, र्मा). Previously they came out as िक and मर्. Legacy-font layouts are unchanged.

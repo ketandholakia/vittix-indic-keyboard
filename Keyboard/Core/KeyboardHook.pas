@@ -69,7 +69,7 @@ type
   // Injection status: production reuses the M1.2 SendInputHelper status.
   TIsInjectionHealthy = function: Boolean;
 
-  // Whether the mouse pointer is over one of this process's windows.
+  // Whether the mouse pointer is over our on-screen keyboard.
   TIsPointerOverOwnWindow = function: Boolean;
 
   // Narrow OS boundary for lifecycle tests; nil fields use the Windows API.
@@ -1451,7 +1451,11 @@ begin
     Exit;
   Pid := 0;
   GetWindowThreadProcessId(Wnd, Pid);
-  Result := Pid = GetCurrentProcessId;
+  // Only windows that never take focus (the on-screen keyboard). A click in
+  // any other window of ours, such as the setup typing box, does move a caret.
+  Result := (Pid = GetCurrentProcessId) and
+    ((GetWindowLong(GetAncestor(Wnd, GA_ROOT), GWL_EXSTYLE) and
+      WS_EX_NOACTIVATE) <> 0);
 end;
 
 procedure HandleRawMouseInput(AButtonFlags: WORD);
@@ -1460,8 +1464,7 @@ begin
     RI_MOUSE_RIGHT_BUTTON_DOWN or RI_MOUSE_MIDDLE_BUTTON_DOWN)) = 0 then
     Exit;
   // A click on our own on-screen keyboard types into the other app without
-  // moving its caret, so it must not reset the typing state. Our other
-  // windows take the foreground, which resets it anyway.
+  // moving its caret, so it must not reset the typing state.
   if PointerOverOwnWindow then
     Exit;
 

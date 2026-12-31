@@ -27,6 +27,8 @@ uses
   Logger in 'Utils\Logger.pas',
   frmOnScreenKeyboard in 'Forms\frmOnScreenKeyboard.pas' {frmOnScreenKeyboard},
   frmSettings in 'Forms\frmSettings.pas' {frmSettings},
+  frmSetup in 'Forms\frmSetup.pas' {frmSetup},
+  SetupLogic in 'Config\SetupLogic.pas',
   AppSettings in 'Config\AppSettings.pas',
   SettingsPathProvider in 'Config\SettingsPathProvider.pas';
 

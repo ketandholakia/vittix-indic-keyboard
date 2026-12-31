@@ -107,6 +107,8 @@
         <DCCReference Include="..\LayoutEditor\Utils\CharacterAssignment.pas"/>
         <DCCReference Include="Tests.LayoutEditor.CharacterHelper.pas"/>
         <DCCReference Include="Tests.LayoutEditor.Document.pas"/>
+        <DCCReference Include="..\Keyboard\Config\SetupLogic.pas"/>
+        <DCCReference Include="Tests.Keyboard.Setup.pas"/>
         <DCCReference Include="..\LayoutEditor\UI\fraCharacterHelper.pas">
             <Form>fraCharacterHelper</Form>
         </DCCReference>

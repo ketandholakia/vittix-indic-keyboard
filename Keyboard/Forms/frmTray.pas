@@ -33,7 +33,7 @@ uses
   WinStartup,
   Logger,
 
-  frmOnScreenKeyboard,
+  frmOnScreenKeyboard, frmSetup, SetupLogic,
   SendInputHelper,
   InjectionLatch,
   System.ImageList;
@@ -49,6 +49,10 @@ const
   // sink's subscriber) so the elevated-app check and its one-time balloon
   // run on the normal message loop, never inside a hook callback.
   WM_APP_ELEVATED_FOREGROUND = WM_APP + 2;
+
+  // Posted at the end of FormCreate so the setup window opens once the
+  // message loop runs.
+  WM_APP_FIRST_RUN = WM_APP + 3;
 
 type
   TfrmTray = class(TForm)
@@ -125,6 +129,8 @@ type
     FElevatedForeground: Boolean;
     FElevatedBalloonShownForWnd: HWND;
 
+    FSetupForm: TfrmSetup; // non-nil only while the setup window is open
+
     // Item 5a: seed keys of shipped layouts whose update was withheld
     // because the user modified their copy. Drives the "Layout updates
     // available (n)" tray submenu; emptied per entry as the user resets.
@@ -154,6 +160,12 @@ type
     procedure ForegroundChangedFromHook;
     function TrayHint: string;
     procedure AddAllowedApplication;
+
+    procedure AddSetupMenuItem;
+    procedure SetupClick(Sender: TObject);
+    procedure RunSetup;
+    procedure PreviewLayout(const ALayoutID: string);
+    procedure WMAppFirstRun(var Msg: TMessage); message WM_APP_FIRST_RUN;
     procedure AddStartupNotice(const Msg: string);
     procedure FlushStartupNotices;
     procedure Notify(const Msg: string);
@@ -300,6 +312,7 @@ begin
   miReloadLayouts.OnClick := ReloadLayoutsClick;
   miOpenLogFolder.OnClick := OpenLogFolderClick;
   miAbout.OnClick := AboutClick;
+  AddSetupMenuItem;
 
   // Build the menus once up front so a malformed whitelist is logged at startup
   // rather than discovered on the first right-click.
@@ -386,7 +399,11 @@ begin
   // Item 8d: with the neutral defaults (no target, no allowed apps), the
   // first-run notice must teach HOW to enable interception, not just that it
   // is off.
-  if (Trim(GAppSettings.AllowedProcessesText) = '') and
+  var FirstRun := NeedsFirstRunSetup(GAppSettings.SetupCompleted,
+    GAppSettings.AllowedProcessesText, GAppSettings.TargetProcessName);
+  if FirstRun then
+    // The setup window covers this; no balloon needed.
+  else if (Trim(GAppSettings.AllowedProcessesText) = '') and
      (Trim(GAppSettings.TargetProcessName) = '') then
     AddStartupNotice('No target app is configured yet, so keystrokes are not '
       + 'translated anywhere. Right-click the tray icon and use "Allowed apps '
@@ -502,6 +519,9 @@ begin
 
   TrayIcon.Visible := True;
   FlushStartupNotices;
+
+  if FirstRun then
+    PostMessage(Handle, WM_APP_FIRST_RUN, 0, 0);
 end;
 
 { Item 1/3a: the watchdog tick. Recover a missing handle or explicitly force
@@ -1290,6 +1310,13 @@ var
   LayoutNames: TStringList;
   LayoutIDs: TStringList;
 begin
+  // Applying settings while setup is open would undo its live preview.
+  if Assigned(FSetupForm) then
+  begin
+    FSetupForm.BringToFront;
+    Exit;
+  end;
+
   CurrentSettings := CaptureCurrentSettings;
   PreviousSettings := CurrentSettings;
 
@@ -1325,6 +1352,123 @@ begin
     LayoutIDs.Free;
     LayoutNames.Free;
   end;
+end;
+
+procedure TfrmTray.AddSetupMenuItem;
+var
+  Item: TMenuItem;
+begin
+  Item := TMenuItem.Create(PopupMenu);
+  Item.Caption := 'Set&up...';
+  Item.OnClick := SetupClick;
+  PopupMenu.Items.Insert(miSettings.MenuIndex, Item);
+end;
+
+procedure TfrmTray.SetupClick(Sender: TObject);
+begin
+  RunSetup;
+end;
+
+procedure TfrmTray.WMAppFirstRun(var Msg: TMessage);
+begin
+  RunSetup;
+end;
+
+procedure TfrmTray.PreviewLayout(const ALayoutID: string);
+begin
+  gLayoutManager.SetActiveLayoutByID(ALayoutID);
+  SetActiveLayout(gLayoutManager.ActiveLayout);
+  ResetEngineState;
+  UpdateLayoutHeader;
+  InvalidateTrayMenus;
+  if Assigned(FOSK) then
+    FOSK.LoadLayout(gLayoutManager.ActiveLayout);
+end;
+
+procedure TfrmTray.RunSetup;
+var
+  Layouts: TArray<TSetupLayout>;
+  Item: TSetupLayout;
+  Layout: TKeyboardLayout;
+  PreviousLayoutID: string;
+  PreviousEnabled, Finished: Boolean;
+  I: Integer;
+begin
+  if Assigned(FSetupForm) then
+  begin
+    FSetupForm.BringToFront;
+    Exit;
+  end;
+
+  Layouts := nil;
+  for I := 0 to gLayoutManager.LayoutCount - 1 do
+  begin
+    Layout := gLayoutManager.GetLayout(I);
+    if Layout.HasNoMappings then
+      Continue;
+    Item.ID := Layout.LayoutID;
+    Item.Name := Layout.Name;
+    Item.FontFamily := Layout.FontFamily;
+    Layouts := Layouts + [Item];
+  end;
+
+  PreviousLayoutID := '';
+  if Assigned(gLayoutManager.ActiveLayout) then
+    PreviousLayoutID := gLayoutManager.ActiveLayout.LayoutID;
+  PreviousEnabled := EngineEnabled;
+
+  FSetupForm := TfrmSetup.Create(nil);
+  try
+    FSetupForm.Setup(Layouts, PreviousLayoutID,
+      BuildSetupAppList(GAppSettings.AllowedProcessesText, RunningWindowApps,
+        IsAppInstalled),
+      GAppSettings.AllowedProcessesText, GAppSettings.GetToggleHotkeyText);
+    FSetupForm.OnLayoutChosen := PreviewLayout;
+
+    // For the "try typing" box: translate in our own process while the
+    // window is open, with the layout it is showing.
+    SetEngineEnabled(True);
+    SetAllowedProcessNames(GAppSettings.AllowedProcessesText + sLineBreak +
+      ExtractFileName(ParamStr(0)));
+    if FSetupForm.SelectedLayoutID <> '' then
+      PreviewLayout(FSetupForm.SelectedLayoutID);
+
+    Finished := FSetupForm.ShowModal = mrOk;
+
+    if Finished then
+    begin
+      GAppSettings.AllowedProcessesText := MergeAllowedApps(
+        GAppSettings.AllowedProcessesText, FSetupForm.ListedApps,
+        FSetupForm.CheckedApps);
+      GAppSettings.EnableKeyboard := True;
+      if FSetupForm.SelectedLayoutID <> '' then
+        GAppSettings.DefaultLayoutID := FSetupForm.SelectedLayoutID;
+    end
+    else
+    begin
+      if PreviousLayoutID <> '' then
+        PreviewLayout(PreviousLayoutID);
+      SetEngineEnabled(PreviousEnabled);
+    end;
+  finally
+    FreeAndNil(FSetupForm);
+    // Always drop our own process from the live list again.
+    SetAllowedProcessNames(GAppSettings.AllowedProcessesText);
+    ResetEngineState;
+  end;
+
+  // Skipping counts too: the window stays available from the tray menu.
+  GAppSettings.SetupCompleted := True;
+  GAppSettings.Save;
+  miEnable.Checked := EngineEnabled;
+  UpdateTrayIcon;
+  InvalidateTrayMenus;
+
+  if Finished then
+    Notify('Setup complete. Switch to one of your apps and start typing.')
+  else if Trim(GAppSettings.AllowedProcessesText) = '' then
+    Notify('Setup skipped. Nothing is translated until you add an app: ' +
+      'right-click the tray icon and choose "Setup...".');
 end;
 
 function TfrmTray.CaptureCurrentSettings: TKeyboardAppSettingsData;

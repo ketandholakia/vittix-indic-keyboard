@@ -187,5 +187,15 @@ Additional installation checks to record before publishing:
 - For another logged-in user, verify Run cleanup; unloaded user profiles are not
   cleaned by the installer and require disabling startup before uninstall.
 
+First-run setup (start without `%APPDATA%\Vittix\settings.ini`):
+
+- The setup window opens once, in front, and lists installed and open apps.
+- Typing in its test box produces the chosen layout's text; changing the layout
+  in the list changes the output.
+- After Finish, a ticked app is translated and an unticked one is not.
+- After Skip, nothing is translated, the window does not reopen on the next
+  start, and the tray's "Setup..." item opens it.
+- An existing installation with configured apps does not see the window.
+
 Record Windows version, account type, candidate commit, target applications,
 actual results, and failures when completing these checks.
