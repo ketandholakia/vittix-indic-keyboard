@@ -6,6 +6,8 @@ verbose pre-release log (everything below as it accumulated under
 
 ## [Unreleased]
 
+## [1.1.0] – 2027-01-02
+
 ### Added
 
 - A first-run setup window to choose a layout, tick the apps to type in and try typing. It opens on a fresh install and is also in the tray menu as "Setup...".
