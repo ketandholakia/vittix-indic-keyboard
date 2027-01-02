@@ -11,7 +11,7 @@ verify.bat
 ```
 
 Builds the DUnitX test suite, runs it, builds `VittixIndicKeyboard.exe` and
-`VittixIndicEditor.exe`, optionally signs them (below), validates the shipped
+`VittixIndicEditor.exe` in the Release configuration (tests are built as Debug), optionally signs them (below), validates the shipped
 layouts, and builds the installer when Inno Setup 6 or 7 is installed. Every gate
 must be green before a release is cut.
 

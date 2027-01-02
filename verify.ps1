@@ -14,9 +14,11 @@ if (-not (Test-Path $msbuild)) {
 }
 
 function Build-Project {
-    param([string]$ProjectFile)
-    Write-Information "`n[Build] Building $ProjectFile..."
-    $process = Start-Process -FilePath $msbuild -ArgumentList "$ProjectFile", "/p:Config=Debug", "/p:Platform=Win32", "/v:minimal" -NoNewWindow -Wait -PassThru
+    param([string]$ProjectFile, [string]$Config = "Debug")
+    # /t:Build recompiles every unit. The default target reuses .dcu files, which
+    # would link units from the Debug test build into the Release applications.
+    Write-Information "`n[Build] Building $ProjectFile ($Config)..."
+    $process = Start-Process -FilePath $msbuild -ArgumentList "$ProjectFile", "/t:Build", "/p:Config=$Config", "/p:Platform=Win32", "/v:minimal" -NoNewWindow -Wait -PassThru
     if ($process.ExitCode -ne 0) {
         Write-Error "Build failed for $ProjectFile with exit code $($process.ExitCode)"
         exit $process.ExitCode
@@ -40,10 +42,11 @@ if ($process.ExitCode -ne 0) {
 }
 
 # 3. Build Keyboard application
-Build-Project "Keyboard\VittixIndicKeyboard.dproj"
+# The two applications ship in the installer, so they are built as Release.
+Build-Project "Keyboard\VittixIndicKeyboard.dproj" "Release"
 
 # 4. Build Layout Editor
-Build-Project "LayoutEditor\VittixIndicEditor.dproj"
+Build-Project "LayoutEditor\VittixIndicEditor.dproj" "Release"
 
 # 4.5 Optional code signing (docs/RELEASE.md).
 # Runs only when BOTH environment variables are set; the pipeline stays green
