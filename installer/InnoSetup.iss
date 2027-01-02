@@ -19,7 +19,8 @@ DefaultGroupName=Vittix Indic Keyboard
 AllowNoIcons=yes
 LicenseFile=..\LICENSE.txt
 OutputDir=..\build
-OutputBaseFilename=VittixIndicKeyboardSetup
+; File name carries MAJOR.MINOR.PATCH (the fourth version field is dropped).
+OutputBaseFilename=VittixIndicKeyboardSetup-{#Copy(AppVersion, 1, RPos(".", AppVersion) - 1)}
 Compression=lzma
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64os

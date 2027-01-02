@@ -113,4 +113,4 @@ application.
 ## Release packaging
 
 `installer/InnoSetup.iss` packages the verified Win32 binaries and the files
-listed above into `build\VittixIndicKeyboardSetup.exe`.
+listed above into `build\VittixIndicKeyboardSetup-<version>.exe`.

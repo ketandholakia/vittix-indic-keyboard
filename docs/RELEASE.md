@@ -64,7 +64,7 @@ Build it via the pipeline (automatic when ISCC.exe is on PATH or Inno Setup
 For a custom compiler location, set `ISCC_PATH` to the full path to
 `ISCC.exe` before running `verify.bat`. An invalid override fails verification.
 
-Output: `build\VittixIndicKeyboardSetup.exe`. Sign the installer with the
+Output: `build\VittixIndicKeyboardSetup-<version>.exe`. Sign the installer with the
 same signtool command if a certificate is available.
 
 ## 4. Source archive
